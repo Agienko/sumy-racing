@@ -47,8 +47,8 @@ export class Traffic {
   zebras: ReadonlyMap<number, readonly { s: number; stop: boolean }[]> = new Map();
   private readonly terrain: Terrain;
   private readonly random: () => number;
-  private readonly lanes: number[]; private readonly weights: number[]; private readonly weight: number;
-  private nextId = 1; private spawnTime = 0;
+  private readonly lanes: number[]; private readonly weights: number[];   private nextId = 1; private spawnTime = 0;
+  private near: { x: number; z: number; lanes: number[]; weights: number[]; weight: number } | null = null;
   private readonly on = new Map<number, TrafficCar[]>();
   /** Хто збирається їхати через поворот і скільки йому лишилось */
   private readonly soon = new Map<number, { car: TrafficCar; d: number }[]>();
@@ -58,7 +58,6 @@ export class Traffic {
     this.net = new Network(data); this.signals = new Signals(data); this.terrain = terrain; this.random = random;
     this.lanes = data.paths.flatMap((p, i) => (!p.junction && !p.dead && this.net.len[i] > 14 ? [i] : []));
     this.weights = this.lanes.map((i) => this.net.len[i] * (data.paths[i].rank >= 40 ? 2 : 1));
-    this.weight = this.weights.reduce((x, y) => x + y, 0);
   }
 
   /** Крок руху. seen: чи точка в кадрі */
@@ -276,11 +275,21 @@ export class Traffic {
     }
   }
 
+  /** Смуги, що хоч трохи заходять у коло появи: усе місто надто велике, щоб шукати навмання */
+  private around(player: Player): { x: number; z: number; lanes: number[]; weights: number[]; weight: number } {
+    const n = this.near;
+    if (n && Math.hypot(player.x - n.x, player.z - n.z) < 40) return n;
+    const lanes: number[] = [], weights: number[] = [], r = T.far + 10;
+    this.lanes.forEach((id, k) => { const pts = this.net.paths[id].pts; for (let i = 1; i < pts.length; i++) { const [ax, az] = pts[i - 1], ex = pts[i][0] - ax, ez = pts[i][1] - az, t = Math.min(1, Math.max(0, ((player.x - ax) * ex + (player.z - az) * ez) / (ex * ex + ez * ez || 1))); if (Math.hypot(ax + ex * t - player.x, az + ez * t - player.z) < r) { lanes.push(id); weights.push(this.weights[k]); return; } } });
+    return (this.near = { x: player.x, z: player.z, lanes, weights, weight: weights.reduce((a, b) => a + b, 0) });
+  }
+
   private spawn(player: Player, seen: (x: number, z: number) => boolean, start: boolean): void {
     for (let tries = 0; tries < 8; tries++) {
-      let r = this.random() * this.weight, k = 0;
-      while (k < this.lanes.length - 1 && (r -= this.weights[k]) > 0) k++;
-      const path = this.lanes[k], s = 5 + this.random() * (this.net.len[path] - 10), p = this.net.at(path, s, this.a), d = Math.hypot(p.x - player.x, p.z - player.z);
+      const near = this.around(player); if (!near.lanes.length) return;
+      let r = this.random() * near.weight, k = 0;
+      while (k < near.lanes.length - 1 && (r -= near.weights[k]) > 0) k++;
+      const path = near.lanes[k], s = 5 + this.random() * (this.net.len[path] - 10), p = this.net.at(path, s, this.a), d = Math.hypot(p.x - player.x, p.z - player.z);
       if (d > T.far - 30 || d < (start ? 24 : seen(p.x, p.z) ? T.inView : T.near) || this.cars.some((c) => Math.hypot(c.x - p.x, c.z - p.z) < 17)) continue;
       let m = 0, q = this.random(); while (m < MODELS.length - 1 && (q -= MODELS[m].share) > 0) m++;
       const M = MODELS[m], pose = { p: { x: 0, y: 0, z: 0 }, q: { x: 0, y: 0, z: 0, w: 1 } };

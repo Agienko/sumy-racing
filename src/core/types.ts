@@ -6,7 +6,7 @@ export interface Pose { p: Vec3; q: Quat }
 
 export interface Street { name: string | null; kind: string; width: number; lanes: number; oneway: boolean; pts: [number, number][] }
 
-/** Ділянка міста: tools/map/build.mjs + tools/blender/stage1.py. Метри, x на схід, z на південь. */
+/** Ділянка міста: tools/map/build.mjs + tools/blender/center.py. Метри, x на схід, z на південь. */
 export interface Level {
   attribution: string;
   terrain: TerrainData;
@@ -15,14 +15,17 @@ export interface Level {
   view: [number, number, number, number];
   /** Розмір клітинки, якими малюємо будинки */
   cell: number;
-  /** Стіни: x0, z0, x1, z1, низ, верх. Висоти абсолютні, з рельєфом */
-  walls: [number, number, number, number, number, number][];
-  /** Усе, що вище за дорогу: тротуари, газони, бордюри. Висоти вже з рельєфом */
-  land: { v: number[]; i: number[] };
+  /** Розмір блоку, якими місто довантажується, і перелік блоків: стовпець, рядок від південного заходу */
+  tile: number;
+  tiles: [number, number][];
+  /** Клітинки рельєфу, де землю задають точні трикутники блоку: береги й мости */
+  special: number[];
+  /** Глибока вода: контур і рівень */
+  water: { pts: [number, number][]; y: number }[];
   /** Наскільки тротуар вищий за дорогу */
   high: number;
-  /** x, z, масштаб, поворот, вид */
-  trees: [number, number, number, number, number][];
+  /** x, z, масштаб, поворот, вид, чи освітлює крону сонце */
+  trees: [number, number, number, number, number, number][];
   /** x, z, напрям, вид (0 вуличний, 1 парковий) */
   lamps: [number, number, number, number][];
   benches: [number, number, number][];
@@ -36,8 +39,24 @@ export interface Level {
   altanka: [number, number, number, number];
   streets: Street[];
   lightScale: number;
-  probe: { w: number; h: number; scale: number };
+  probe: { w: number; h: number; scale: number; x0: number; z0: number; size: number };
   toSun: [number, number, number];
+}
+
+/** Стіна: x0, z0, x1, z1, низ, верх. Висоти абсолютні, з рельєфом */
+export type Wall = [number, number, number, number, number, number];
+
+/** Фізика одного блоку */
+export interface TileData {
+  /** Південно-західний кут */
+  x: number; z: number;
+  walls: Wall[]; rails: Wall[];
+  /** Усе, що вище за дорогу: x на схід і y на північ від кута, см. Висоту дає рельєф */
+  land: { v: number[]; i: number[] };
+  /** Бордюри: x0, z0, x1, z1, висота дороги на кінцях */
+  kerbs: Wall[];
+  /** Точна земля біля води й на мостах */
+  solid: { v: number[]; i: number[] };
 }
 
 export const clamp = (v: number, a: number, b: number): number => Math.min(b, Math.max(a, v));

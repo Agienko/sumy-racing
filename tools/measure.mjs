@@ -1,6 +1,6 @@
 /**
  * Вимірює гру в окремому вікні Chrome з чистим профілем (не чіпає твій профіль).
- *   node tools/measure.mjs <url> <тека для скриншотів> drive|parts|draws|shots|crash|traffic|keys [--uncapped]
+ *   node tools/measure.mjs <url> <тека для скриншотів> drive|stream|tour|parts|draws|shots|crash|traffic|keys [--uncapped]
  */
 import { spawn } from 'node:child_process';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -30,15 +30,33 @@ try {
   const t0 = Date.now(); await send('Page.navigate', { url });
   for (let i = 0; i < 200 && !(await run('return !!window.__game && __game.frames.length>3')); i++) { await sleep(100); if (i === 199) throw new Error('Гра не запустилась: ' + (await run('return document.getElementById("status").textContent'))); }
   console.log(`завантаження ${Date.now() - t0} мс`); await sleep(1500);
+  if (mode === 'stream') console.log('перше завантаження, МБ', JSON.stringify(await run(`const r=performance.getEntriesByType('resource');return {місто:+(r.filter(e=>e.name.includes('/city/')).reduce((a,e)=>a+e.encodedBodySize,0)/1e6).toFixed(1),усе:+(r.reduce((a,e)=>a+e.encodedBodySize,0)/1e6).toFixed(1),файлів:r.length}`)));
   const place = (x, z, yaw) => run(`__game.autopilot=()=>({throttle:0,steer:0,handbrake:false}); __game.paused=false; __game.place(${x},${z},${yaw}); await new Promise(r=>setTimeout(r,900))`);
   // [назва, x, z, куди дивиться x, z, камера з салону]
   const VIEWS = [['1-start', 92, -4, -1, 0], ['2-altanka', -12, 15.5, 0.72, -0.69], ['3-behind', 40, 55, -0.88, -0.47], ['4-cabin', 60, -8, -0.9, -0.4, 1], ['5-museum', 95, 58, -0.93, -0.36], ['6-tsum', -100, -58, -0.72, 0.69], ['7-petropavlivska', -112, -34, -0.7, 0.7], ['8-back', -60, -70, 0.87, 0.5]];
+  const TOUR = [['kharkivska', 215, 12, 0.93, 0.36], ['psel', 215, 12, 0.93, 0.36, 300, 2, 120, 250, 5, 10], ['spaso', 158, -195, 0, -1, 32, 2, -250, 88, 19, -267], ['soborna', 158, -195, 0, -1, 8, 1.7, -222, 60, 7, -300], ['soborna-2', 158, -195, 0, -1, 60, 1.7, -297, 119, 7, -386], ['rotunda', 158, -195, 0, -1, 68, 2, -305, 88, 7, -317], ['spaso-close', 158, -195, 0, -1, 92, 2, -228, 97, 14, -262], ['voskr', 60, -500, 0.6, -0.8, 60, 2, -505, 99, 10, -555], ['troitsky', 1140, -1190, 0, 1, 1226, 2, -1114, 1212, 9, -1147], ['shevchenka', 430, -700, 0.1, -1], ['nezalezhnosti', 480, -600, -0.5, -0.8], ['kharkivska-east', 460, 140, 0.8, 0.6]];
   const START = ['92', '-4', 'Math.atan2(-1,0)'];
   /** Їде сам: тримається правої смуги найближчої вулиці */
   const PILOT = 'const g=__game;g.autopilot=()=>{const p=g.vehicle.pose().p,q=g.vehicle.pose().q,fx=2*(q.x*q.z+q.w*q.y),fz=1-2*(q.x*q.x+q.y*q.y),l=g.roads.lane(p.x+fx*13,p.z+fz*13,fx,fz);const a=Math.atan2(l.x-p.x,l.z-p.z)-Math.atan2(fx,fz),e=Math.atan2(Math.sin(a),Math.cos(a));return {throttle:g.vehicle.speed<14?0.8:0,steer:Math.max(-1,Math.min(1,e*2.6)),handbrake:false}};';
   if (mode === 'drive') {
     await place(...START); console.log('стоїть', JSON.stringify(await run(`${FPS} const a=await fps(4); return {...a,...st()}`)));
     console.log('їде  ', JSON.stringify(await run(`${FPS} ${PILOT} let mx=0; const iv=setInterval(()=>{mx=Math.max(mx,__renderer.stats().drawCalls)},400); const a=await fps(16); clearInterval(iv); const p=g.vehicle.pose().p; return {...a,maxDraws:mx,x:+p.x.toFixed(0),z:+p.z.toFixed(0)}`)));
+  } else if (mode === 'stream') {   // їзда через блоки: Харківський міст і проспект Шевченка, повний газ
+    for (const [n, x, z, dx, dz, sec] of [['Харківська', 150, 4, 0.95, 0.3, 19], ['Шевченка', 428, -640, 0.1, -1, 16], ['Псел назад', 480, 158, -0.8, -0.6, 19]]) {
+      await place(x, z, `Math.atan2(${dx},${dz})`);
+      console.log(n.padEnd(12), JSON.stringify(await run(`${FPS} ${PILOT.replace('<14?', '<24?').replaceAll('*13', '*18')} let mx=0,tl=new Set(),top=0; const iv=setInterval(()=>{mx=Math.max(mx,__renderer.stats().drawCalls);for(const k of g.tiles.loaded)tl.add(k);top=Math.max(top,g.vehicle.speed*3.6)},400); g.frames.length=0; const a=await fps(${sec}); clearInterval(iv); const p=g.vehicle.pose().p; return {...a,maxDraws:mx,блоків:tl.size,зараз:g.tiles.count,кмгод:+top.toFixed(0),x:+p.x.toFixed(0),z:+p.z.toFixed(0),МБ:Math.round((performance.memory?.usedJSHeapSize??0)/1e6)}`)));
+    }
+    console.log('у воді', JSON.stringify(await run(`const g=__game; g.autopilot=()=>({throttle:0,steer:0,handbrake:false}); g.place(260,75,0); await new Promise(r=>setTimeout(r,3500)); const p=g.vehicle.pose().p; return {'над землею':+(p.y-g.physics.terrain.height(p.x,p.z)).toFixed(2),'до осі вулиці':+Math.hypot(g.roads.nearest(p.x,p.z).x-p.x,g.roads.nearest(p.x,p.z).z-p.z).toFixed(1),x:+p.x.toFixed(0),y:+p.y.toFixed(1),z:+p.z.toFixed(0),street:g.roads.nearest(p.x,p.z).street.name}`)));
+    const net = await run(`return performance.getEntriesByType('resource').filter(r=>r.name.includes('/city/')).reduce((a,r)=>a+(r.encodedBodySize||0),0)/1e6`); console.log('завантажено файлів міста, МБ', net.toFixed(1));
+  } else if (mode === 'tour' || mode.startsWith('tour=')) {   // нові місця етапу 5
+    const pick = mode.split('=')[1]?.split(',');
+    // [назва, машина x, z, куди дивиться, камера x, y над дорогою, z, ціль x, y, z] без камери = звичайна
+    for (const [n, x, z, dx, dz, ...c] of TOUR) {
+      if (pick && !pick.includes(n)) continue;
+      await place(x, z, `Math.atan2(${dx},${dz})`); const was = await run('return __game.camera.update===Object.getPrototypeOf(__game.camera).update');
+      if (c.length) await run(`const T=__game.physics.terrain;__game.camera.update=()=>({eye:{x:${c[0]},y:T.height(${c[0]},${c[2]})+${c[1]},z:${c[2]}},target:{x:${c[3]},y:T.height(${c[3]},${c[5]})+${c[4]},z:${c[5]}},fov:55})`); else if (!was) await run('delete __game.camera.update');
+      await sleep(2200); await shot(n); console.log(n.padEnd(14), JSON.stringify(await run(`const s=__renderer.stats();return {draws:s.drawCalls,...s.byPass,tiles:__game.tiles.count,street:__game.street}`)));
+    }
   } else if (mode === 'parts') {
     await place(...START); const all = { reflections: true, bloom: true, shadows: true, lod: true };
     for (const [n, q] of [['усе', {}], ['без відбиттів', { reflections: false }], ['без bloom', { bloom: false }], ['без тіней', { shadows: false }], ['без LOD', { lod: false }], ['усе ще раз', {}]])
@@ -56,7 +74,7 @@ const CASES = [['front-30', 30, 0, 1, 3.0, 1.7, 4.6], ['front-80', 80, 0, 0.14, 
       if (pick && !pick.includes(n)) continue;
       await send('Page.navigate', { url }); await sleep(300);
       for (let i = 0; i < 200 && !(await run('return !!window.__game && __game.frames.length>10')); i++) await sleep(50);
-      const info = await run(`const L=await (await fetch('/city/level.json')).json(),g=__game; const pts=[...L.trees,...L.lamps,...L.signals,...L.benches,...L.bollards];
+      const info = await run(`const g=__game,un=async(n)=>(await new Response((await fetch('/city/'+n+'.json.z')).body.pipeThrough(new DecompressionStream('gzip')))).json(),L={...g.level,walls:(await un('t2_1')).walls}; const pts=[...L.trees,...L.lamps,...L.signals,...L.benches,...L.bollards];
         const free=(x,z,ux,uz,l,skip)=>pts.every(p=>{if(p===skip)return true;const a=(p[0]-x)*ux+(p[1]-z)*uz,b=Math.abs(-(p[0]-x)*uz+(p[1]-z)*ux);return a<-6||a>l||b>3.2})&&L.walls.every(w=>{if(w===skip)return true;for(let t=0;t<=1;t+=.05){const px=w[0]+(w[2]-w[0])*t,pz=w[1]+(w[3]-w[1])*t,a=(px-x)*ux+(pz-z)*uz,b=Math.abs(-(px-x)*uz+(pz-z)*ux);if(a>-6&&a<l-1&&b<3.2)return false}return true});
         let spot=null; const yaw=${yaw}, D=9, inside=(x,z)=>x>L.play[0]+6&&x<L.play[2]-6&&z>L.play[1]+6&&z<L.play[3]-6;
         if(${!!pole}){for(const p of L.lamps)if(p[3]===0&&inside(p[0],p[1])){for(let k=0;k<12&&!spot;k++){const h=k*.5236,ux=Math.sin(h),uz=Math.cos(h),x=p[0]-ux*D+uz*-.45,z=p[1]-uz*D+ux*.45;if(free(x,z,ux,uz,D+4,p))spot={x,z,h}}if(spot)break}}

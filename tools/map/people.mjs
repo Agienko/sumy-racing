@@ -1,5 +1,5 @@
 /**
- * Де ходять люди: data/<ділянка>.json + input/map.osm + public/city/traffic.json -> public/city/people.json.
+ * Де ходять люди: data/<ділянка>.json + input/map.osm + build/city/traffic.json -> build/city/people.json.
  *   node tools/map/people.mjs [ділянка]
  * З карти: доріжки, пішохідні вулиці, сходи, переходи. Тротуари вздовж вулиць на карті є не всюди, тому їх проводимо самі там, де build.mjs поклав тротуар.
  * Усе перевіряємо за растром землі: люди не йдуть крізь будинки, воду, клумби, а проїзну частину перетинають лише зеброю.
@@ -7,8 +7,8 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { readOsm } from './osm.mjs';
 
-const area = process.argv[2] ?? 'pokrovska', root = new URL('../../', import.meta.url), json = (f) => JSON.parse(readFileSync(new URL(f, root), 'utf8'));
-const cfg = json('tools/map/areas.json')[area], D = json(`data/${area}.json`), T = json('public/city/traffic.json'), { ways } = readOsm(root, cfg.origin);
+const area = process.argv[2] ?? 'center', root = new URL('../../', import.meta.url), json = (f) => JSON.parse(readFileSync(new URL(f, root), 'utf8'));
+const cfg = json('tools/map/areas.json')[area], D = json(`data/${area}.json`), T = json('build/city/traffic.json'), { ways } = readOsm(root, cfg.origin);
 const [vx0, vy0, vx1, vy1] = cfg.view, r2 = (v) => Math.round(v * 100) / 100, dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]), at = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
 
 // ---------- растр землі, 25 см ----------
@@ -87,7 +87,7 @@ const crossings = D.crossings.map((c) => {
   return { x: c.x, z: r2(-c.y), nx: Math.round(n[0] * 1000) / 1000, nz: Math.round(n[1] * 1000) / 1000, half: r2(h), sigs: [...sigs], paths };
 });
 const out = { nodes: nodeId.size, edges: edges.map((e) => ({ a: e.a, b: e.b, pts: e.pts.map(([x, y]) => [r2(x), r2(-y)]), l: e.l, r: e.r, ...(e.z >= 0 ? { cross: e.z } : {}) })), crossings };
-writeFileSync(new URL('public/city/people.json', root), JSON.stringify(out));
+writeFileSync(new URL('build/city/people.json', root), JSON.stringify(out));
 const km = (f) => (edges.filter(f).reduce((s, e) => s + e.raw.slice(1).reduce((m, p, i) => m + dist(p, e.raw[i]), 0), 0) / 1000).toFixed(2);
 console.log('розвилок', out.nodes, 'ребер', edges.length, 'км', km(() => true), 'на зебрах', km((e) => e.z >= 0), 'КБ', (JSON.stringify(out).length / 1000).toFixed(0));
 console.log('переходи', crossings.map((c, i) => `${i}: сигнали ${c.sigs} смуг ${c.paths.length} ребер ${edges.filter((e) => e.z === i).length} ш.${c.half * 2}`).join(' | '));

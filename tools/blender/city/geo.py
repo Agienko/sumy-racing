@@ -53,7 +53,7 @@ def write_glb(path, nodes, light=True, color=True):
             if not g.i: continue
             if m not in mats: mats[m] = len(J['materials']); J['materials'].append(dict(name=m))
             p = np.asarray(g.p, np.float32)[:, [0, 2, 1]] * np.float32([1, 1, -1]); n = np.asarray(g.n, np.float32)[:, [0, 2, 1]] * np.float32([1, 1, -1])
-            uv = np.asarray(g.uv, np.float32) * np.float32([1, -1]) + np.float32([0, 1])
+            uv = np.round((np.asarray(g.uv, np.float32) * np.float32([1, -1]) + np.float32([0, 1])) * 1024) / np.float32(1024)   # округлені координати стискаються втричі краще
             at = dict(POSITION=acc(p, 5126, 'VEC3', 34962, mm=True), NORMAL=acc(n, 5126, 'VEC3', 34962), TEXCOORD_0=acc(uv, 5126, 'VEC2', 34962))
             if light: at['TEXCOORD_1'] = acc(np.asarray(g.l, np.float32) * np.float32([1, -1]) + np.float32([0, 1]), 5126, 'VEC2', 34962)
             if color: c = np.ones((g.k, 4)); c[:, :3] = np.clip(np.asarray(g.c, float)[:, :3], 0, 1); at['COLOR_0'] = acc(np.round(c * 255).astype(np.uint8), 5121, 'VEC4', 34962, norm=True)
@@ -68,17 +68,17 @@ def write_glb(path, nodes, light=True, color=True):
 
 class Atlas:
     """Поличне пакування прямокутників стін і дахів у карту світла"""
-    def __init__(s, size): s.size = size; s.rects = []
+    def __init__(s, w, h, ox=0, W=None): s.w, s.h, s.ox, s.W = w, h, ox, W or w; s.rects = []   # ox, W: атлас займає частину ширшої картинки
     def rect(s, w, h, density):
         r = dict(w=max(3, math.ceil(w * density) + 3), h=max(3, math.ceil(h * density) + 3), W=max(w, .01), H=max(h, .01)); s.rects.append(r); return r
     def pack(s):
         """Повертає False, якщо не влізло"""
         x = y = row = 0
         for r in sorted(s.rects, key=lambda r: -r['h']):
-            if x + r['w'] > s.size: x = 0; y += row; row = 0
-            if y + r['h'] > s.size: return False
+            if x + r['w'] > s.w: x = 0; y += row; row = 0
+            if y + r['h'] > s.h: return False
             r['x'], r['y'] = x, y; x += r['w']; row = max(row, r['h'])
-        s.used = (y + row) / s.size; return True
+        s.used = (y + row) / s.h; return True
     def uv(s, r, a, b):
         """a, b: 0..1 всередині прямокутника; відступ 1.5 текселя, щоб сусіди не підтікали"""
-        return ((r['x'] + 1.5 + min(1, max(0, a)) * (r['w'] - 3)) / s.size, (r['y'] + 1.5 + min(1, max(0, b)) * (r['h'] - 3)) / s.size)
+        return ((s.ox + r['x'] + 1.5 + min(1, max(0, a)) * (r['w'] - 3)) / s.W, (r['y'] + 1.5 + min(1, max(0, b)) * (r['h'] - 3)) / s.h)

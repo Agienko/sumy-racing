@@ -1,3 +1,4 @@
+import { inside } from '../core/terrain.ts';
 import { mixPose, rotate } from '../core/types.ts';
 import type { Level, Pose } from '../core/types.ts';
 import { PhysicsWorld, STEP } from '../physics/PhysicsWorld.ts';
@@ -17,9 +18,10 @@ import { CameraRig } from './CameraRig.ts';
 import { Damage } from './Damage.ts';
 import { Input } from './Input.ts';
 import { Roads } from './Roads.ts';
+import type { Tiles } from './Tiles.ts';
 
 /** Старт: Покровська площа, обличчям до Альтанки й заходу сонця */
-const START = { x: 92, z: 2, dx: -1, dz: 0 };
+export const START = { x: 92, z: 2, dx: -1, dz: 0 };
 
 /** Ігровий цикл: фізика фіксованим кроком 60 Гц, картинка плавно між кроками */
 export class Game {
@@ -42,10 +44,11 @@ export class Game {
   private acc = 0; private time = 0; private lines: string[] = []; private statTime = 0; private street: string | null = null;
   /** Тривалості останніх кадрів і роботи процесора, мс */
   readonly frames: number[] = []; readonly cpu: number[] = [];
-  private readonly physics: PhysicsWorld; private readonly renderer: GameRenderer;
+  private readonly physics: PhysicsWorld; private readonly renderer: GameRenderer; private readonly level: Level; private readonly tiles: Tiles;
+  private wet = 0;
 
-  constructor(level: Level, traffic: TrafficData, people: PeopleData, physics: PhysicsWorld, renderer: GameRenderer) {
-    this.physics = physics; this.renderer = renderer; this.roads = new Roads(level);
+  constructor(level: Level, traffic: TrafficData, people: PeopleData, physics: PhysicsWorld, renderer: GameRenderer, tiles: Tiles) {
+    this.level = level; this.tiles = tiles; this.physics = physics; this.renderer = renderer; this.roads = new Roads(level);
     const s = this.roads.lane(START.x, START.z, START.dx, START.dz) ?? { x: 0, z: 0, yaw: 0 };
     this.vehicle = new Vehicle(physics, Vehicle.stand(physics, s.x, s.z, s.yaw));
     this.debris = new Debris(physics);
@@ -81,6 +84,9 @@ export class Game {
     if (s) this.place(s.x, s.z, s.yaw);
   }
 
+  /** Машина в річці: сама повертається на дорогу, як після R */
+  private sunk(): boolean { const { p } = this.next; return this.level.water.some((w) => p.y < w.y + 0.1 && inside(p.x, p.z, w.pts)); }
+
   place(x: number, z: number, yaw: number): void {
     this.vehicle.reset(x, z, yaw);
     this.traffic.clear(x, z, 9);
@@ -100,6 +106,8 @@ export class Game {
     }
     const v = this.vehicle, drive = this.autopilot?.(this.time) ?? this.input.drive();
     if (!this.paused) this.acc += dt;
+    this.tiles.update(this.next.p.x, this.next.p.z);
+    if (!this.physics.ready(this.next.p.x, this.next.p.z)) this.acc = 0;   // блок ще вантажиться: краще коротка пауза, ніж провалитися крізь землю
     while (this.acc >= STEP) {
       this.acc -= STEP;
       const me = this.player(STEP);
@@ -116,6 +124,8 @@ export class Game {
       this.bodies.hit(touches, VEHICLE.mass);
       this.bodies.after();
     }
+    this.wet = this.sunk() ? this.wet + (this.paused ? 0 : dt) : 0;
+    if (this.wet > 1.2) { this.wet = 0; this.recover(); }
     const t = this.acc / STEP, car = mixPose(this.prev, this.next, t);
     this.eye = this.camera.update(car, v.body.linvel(), this.paused ? 0 : dt, (a, b) => this.physics.clearTo(a, b), (x, z) => this.physics.terrain.height(x, z));
     this.renderer.render({
@@ -140,7 +150,7 @@ export class Game {
     const s = this.renderer.stats(), last = this.frames.slice(-60), avg = last.reduce((a, b) => a + b, 0) / last.length, cpu = this.cpu.slice(-60);
     this.lines = [
       `FPS ${(1000 / avg).toFixed(0)}  найдовший кадр ${Math.max(...last).toFixed(1)} мс`, `процесор ${(cpu.reduce((a, b) => a + b, 0) / cpu.length).toFixed(1)} мс на кадр`,
-      `виклики малювання ${s.drawCalls}`, ...Object.entries(s.byPass).map(([k, n]) => `  ${k}: ${n}`), `об'єкти ${s.meshes}`, `машини ${this.traffic.cars.length}, з фізикою ${this.bodies.count}`, `люди ${this.people.list.length}`, `${s.backend} ${s.width}x${s.height}`,
+      `виклики малювання ${s.drawCalls}`, ...Object.entries(s.byPass).map(([k, n]) => `  ${k}: ${n}`), `об'єкти ${s.meshes}`, `машини ${this.traffic.cars.length}, з фізикою ${this.bodies.count}`, `блоки міста ${this.tiles.count}`, `люди ${this.people.list.length}`, `${s.backend} ${s.width}x${s.height}`,
     ];
   }
 }

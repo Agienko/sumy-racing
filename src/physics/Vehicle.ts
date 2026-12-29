@@ -28,6 +28,7 @@ export class Vehicle {
     const add = (h: Vec3, o: Vec3) => w.createCollider(RAPIER.ColliderDesc.roundCuboid(h.x - 0.08, h.y - 0.08, h.z - 0.08, 0.08).setTranslation(o.x, o.y, o.z).setDensity(0).setFriction(0.25).setRestitution(0.12).setCollisionGroups(GROUP.player), this.body);
     add(V.bodyHalf, V.bodyOffset);
     add(V.cabinHalf, V.cabinOffset);
+    this.body.recomputeMassPropertiesFromColliders();   // інакше до першого кроку світу маса ще невідома, і контролер дає NaN
 
     const c = (this.ctrl = w.createVehicleController(this.body));
     c.indexUpAxis = 1;

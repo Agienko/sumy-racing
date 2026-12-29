@@ -1,69 +1,78 @@
-import { Container3D, Geometry3D, getAttributeData, Mesh3D } from '@pixi/3d';
+import { Box, Container3D, Geometry3D, getAttributeData, Mesh3D, Vector3 } from '@pixi/3d';
+import type { BaseMaterial3D } from '@pixi/3d';
 
-const ATTRS = [['positions', 'aPosition', 3], ['normals', 'aNormal', 3], ['uvs', 'aUV', 2], ['uvs1', 'aUV1', 2], ['colors', 'aColor', 4]] as const;
+const ATTRS = [['positions', 'aPosition', 3], ['normals', 'aNormal', 3], ['uvs', 'aUV', 2], ['uvs1', 'aUV1', 2]] as const;
+
+/** Шматок спрощеного міста: клітинка будинків або земля одного блоку */
+export interface FarPart { key: string; /** Межі: x0, z0, x1, z1 */ box: [number, number, number, number]; mesh: Mesh3D; mirror: boolean }
+interface Range { key: string; box: FarPart['box']; mirror: boolean; from: number; to: number }
+interface Group { ranges: Range[]; full: Uint32Array; shown: Geometry3D; mirrored: Geometry3D | null }
 
 /**
- * Далекі будинки всіх клітинок одного матеріалу, злиті в одну геометрію: один виклик малювання замість десятків.
- * Дзеркало малює їх усі, а в кадрі клітинку поруч із гравцем ховаємо: замість далеких моделей там докладні.
+ * Спрощене місто: усі шматки одного матеріалу злиті в одну геометрію, один виклик малювання.
+ * Список трикутників збираємо заново, коли гравець проїхав кілька метрів: без того, що замінено докладним, і без того, що ховає туман.
  */
 export class FarCity {
-  private readonly ranges = new Map<string, { index: number; from: number; to: number }[]>();
-  private readonly full: Uint32Array[] = [];
-  private readonly shown: Geometry3D[] = [];
+  private readonly groups: Group[] = [];
+  private readonly hidden = new Set<string>();
+  private readonly far: number; private readonly farMirror: number;
+  private at: { x: number; z: number } | null = null;
 
-  constructor(cells: Map<string, Mesh3D[]>, parent: Container3D, reflectPass: string) {
-    const groups = new Map<Mesh3D['material'], { key: string; mesh: Mesh3D }[]>();
-    for (const [key, list] of cells) for (const mesh of list) {
-      const g = groups.get(mesh.material) ?? [];
-      g.push({ key, mesh });
-      groups.set(mesh.material, g);
-    }
-    for (const [material, list] of groups) {
-      const geos = list.map((l) => l.mesh.geometry as Geometry3D), at = this.shown.length;
-      const count = geos.reduce((a, g) => a + g.vertexCount, 0);
-      const data = ATTRS.map(([, , n]) => new Float32Array(count * n));
-      const indices = new Uint32Array(geos.reduce((a, g) => a + g.indexBuffer.data.length, 0));
+  constructor(parts: FarPart[], materials: Record<string, BaseMaterial3D>, parent: Container3D, reflectPass: string, far: number, farMirror: number) {
+    this.far = far; this.farMirror = farMirror;
+    const byMaterial = new Map<string, FarPart[]>();
+    for (const p of parts) { const k = p.mesh.material.label ?? '', l = byMaterial.get(k); if (l) l.push(p); else byMaterial.set(k, [p]); }
+    for (const [name, list] of byMaterial) {
+      const geos = list.map((l) => l.mesh.geometry as Geometry3D), count = geos.reduce((a, g) => a + g.vertexCount, 0);
+      const data = ATTRS.map(([, , n]) => new Float32Array(count * n)), colors = new Uint8Array(count * 4), full = new Uint32Array(geos.reduce((a, g) => a + g.indexBuffer.data.length, 0)), ranges: Range[] = [];
       let v = 0, i = 0;
       geos.forEach((g, k) => {
-        ATTRS.forEach(([, name, n], a) => {
-          const src = getAttributeData(g, name, n);
-          if (!src || src.length !== g.vertexCount * n) throw new Error(`Далекі будинки: неочікуваний атрибут ${name}`);
+        ATTRS.forEach(([, attr, n], a) => {
+          const src = getAttributeData(g, attr, n);
+          if (!src || src.length !== g.vertexCount * n) throw new Error(`Спрощене місто: неочікуваний атрибут ${attr}`);
           data[a].set(src, v * n);
         });
+        const c = getAttributeData(g, 'aColor', 4)!;
+        for (let q = 0; q < c.length; q++) colors[v * 4 + q] = Math.round(c[q] * 255);
+        // положення у файлі стиснуте: масштаб і зсув лежать у вузлах, тут переводимо в метри
+        const m = list[k].mesh.getGlobalTransform().toArray(), pos = data[0];
+        for (let q = v * 3; q < (v + g.vertexCount) * 3; q += 3) { const x = pos[q], y = pos[q + 1], z = pos[q + 2]; for (let r = 0; r < 3; r++) pos[q + r] = m[r] * x + m[4 + r] * y + m[8 + r] * z + m[12 + r]; }
         const from = i;
-        for (const q of g.indexBuffer.data) indices[i++] = q + v;
+        for (const q of g.indexBuffer.data) full[i++] = q + v;
         v += g.vertexCount;
-        const r = this.ranges.get(list[k].key) ?? [];
-        r.push({ index: at, from, to: i });
-        this.ranges.set(list[k].key, r);
+        ranges.push({ key: list[k].key, box: list[k].box, mirror: list[k].mirror, from, to: i });
       });
-      const options = Object.fromEntries(ATTRS.map(([option], a) => [option, data[a]]));
-      const { position, quaternion, scale } = list[0].mesh;
-      const own = list[0].mesh.parent as Container3D;
-      const make = (geometry: Geometry3D) => {
-        const holder = new Container3D({ parent });
-        holder.position.copyFrom(own.position); holder.quaternion.copyFrom(own.quaternion); holder.scale.copyFrom(own.scale);
-        const m = new Mesh3D({ geometry, material, castShadow: false, parent: holder });
-        m.position.copyFrom(position); m.quaternion.copyFrom(quaternion); m.scale.copyFrom(scale);
-        return m;
-      };
-      const mirrored = make(new Geometry3D({ ...options, indices }));
-      mirrored.enablePass(reflectPass);
-      mirrored.disablePass('opaque');
-      const shown = new Geometry3D({ ...options, indices: indices.slice(), dynamic: true });
+      const bounds3D = new Box(new Vector3(-3000, -200, -3000), new Vector3(3000, 200, 3000)), make = (geometry: Geometry3D) => new Mesh3D({ geometry, material: materials[name], castShadow: false, parent });
+      const shown = new Geometry3D({ positions: data[0], normals: data[1], uvs: data[2], uvs1: data[3], colors, indices: full.slice(), dynamic: true, bounds3D });
       make(shown);
-      this.full.push(indices);
-      this.shown.push(shown);
+      let mirrored: Geometry3D | null = null;
+      if (ranges.some((r) => r.mirror)) {
+        mirrored = new Geometry3D({ attributes: shown.attributes, indices: full.slice(), dynamic: true, bounds3D });
+        const m = make(mirrored); m.enablePass(reflectPass); m.disablePass('opaque');
+      }
+      this.groups.push({ ranges, full, shown, mirrored });
     }
-    for (const list of cells.values()) for (const m of list) m.destroy();
   }
 
-  /** Схована клітинка лишається в буфері нульовими трикутниками, тож його розмір не змінюється */
-  show(key: string, on: boolean): void {
-    for (const { index, from, to } of this.ranges.get(key) ?? []) {
-      const buffer = this.shown[index].indexBuffer, data = buffer.data as Uint32Array;
-      if (on) data.set(this.full[index].subarray(from, to), from); else data.fill(0, from, to);
-      buffer.update();
+  /** Сховати шматок, бо на його місці докладний */
+  hide(key: string, on: boolean): void { if (on !== this.hidden.has(key)) { if (on) this.hidden.add(key); else this.hidden.delete(key); this.at = null; } }
+
+  update(x: number, z: number): void {
+    if (this.at && Math.hypot(x - this.at.x, z - this.at.z) < 12) return;
+    this.at = { x, z };
+    const fill = (g: Geometry3D, group: Group, ok: (r: Range, d: number) => boolean) => {
+      const buffer = g.indexBuffer, data = buffer.data as Uint32Array; let n = 0;
+      for (const r of group.ranges) {
+        const [x0, z0, x1, z1] = r.box, d = Math.hypot(Math.max(x0 - x, 0, x - x1), Math.max(z0 - z, 0, z - z1));
+        if (ok(r, d)) { data.set(group.full.subarray(r.from, r.to), n); n += r.to - r.from; }
+      }
+      if (!n) { data.fill(0, 0, 3); n = 3; }   // 0 означало б «увесь буфер»
+      g.indexCount = n;
+      buffer.update(n * 4);
+    };
+    for (const g of this.groups) {
+      fill(g.shown, g, (r, d) => d < this.far && !this.hidden.has(r.key));
+      if (g.mirrored) fill(g.mirrored, g, (r, d) => r.mirror && d < this.farMirror);
     }
   }
 }

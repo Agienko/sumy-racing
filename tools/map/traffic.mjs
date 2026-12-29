@@ -1,5 +1,5 @@
 /**
- * Смуги для машин: data/<ділянка>.json + теги input/map.osm -> public/city/traffic.json.
+ * Смуги для машин: data/<ділянка>.json + теги input/map.osm -> build/city/traffic.json.
  *   node tools/map/traffic.mjs [ділянка]
  * Координати гри: x на схід, z на південь.
  * З карти: осі вулиць, кількість смуг, односторонній рух, стрілки на смугах, заборони поворотів, місця світлофорів і переходів.
@@ -8,7 +8,7 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { readOsm } from './osm.mjs';
 
-const area = process.argv[2] ?? 'pokrovska', root = new URL('../../', import.meta.url), json = (f) => JSON.parse(readFileSync(new URL(f, root), 'utf8'));
+const area = process.argv[2] ?? 'center', root = new URL('../../', import.meta.url), json = (f) => JSON.parse(readFileSync(new URL(f, root), 'utf8'));
 const cfg = json('tools/map/areas.json')[area], D = json(`data/${area}.json`), { nodes, ways, rels } = readOsm(root, cfg.origin);
 const [vx0, vy0, vx1, vy1] = cfg.view, [px0, py0, px1, py1] = cfg.play, r2 = (v) => Math.round(v * 100) / 100;
 const sub = (a, b) => [a[0] - b[0], a[1] - b[1]], len = (a) => Math.hypot(a[0], a[1]), dist = (a, b) => len(sub(a, b)), at = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t], unit = (a) => { const l = len(a) || 1; return [a[0] / l, a[1] / l]; };
@@ -21,7 +21,8 @@ const sOf = (p, q) => { let best = [1e9, 0], s = 0; for (let i = 1; i < p.length
 
 // ---------- ребра: вулиця між двома перехрестями ----------
 const RANK = { primary: 5, secondary: 4, tertiary: 3, residential: 2, unclassified: 2, living_street: 1, primary_link: 1, secondary_link: 1 };
-const roads = D.streets.filter((s) => s.kind in RANK).map((s) => ({ ...s, tags: ways.get(s.id).tags, refs: ways.get(s.id).refs.filter((r) => nodes.has(r)) }));
+const roads = D.streets.filter((s) => s.kind in RANK && (s.oneway || s.width > 5.2))   // у вузьких провулках дві машини не розминуться
+ .map((s) => ({ ...s, tags: ways.get(s.id).tags, refs: ways.get(s.id).refs.filter((r) => nodes.has(r)) }));
 const uses = new Map(); for (const w of roads) w.refs.forEach((r) => uses.set(r, (uses.get(r) ?? 0) + 1));
 let edges = [];
 for (const w of roads) {
@@ -132,7 +133,7 @@ const out = {
   paths: paths.map((p) => ({ pts: p.pts.map(([x, y]) => [r2(x), r2(-y)]), v: r2(p.v), rank: p.edge ? p.rank * 10 : p.rank, next: p.next, left: p.left, right: p.right, turn: p.turn ?? 0, junction: !!p.node, ...(dead.has(p.id) ? { dead: true } : {}), ...(p.conf.length ? { conf: p.conf } : {}), ...(p.sig !== undefined ? { sig: p.sig, stop: p.stop } : {}) })),
   signals: signals.length, groups: groups.map((g) => g.phases), heads: heads.map((h) => [h.x, h.z, h.dir, h.sig]), signs, barriers: barriers.map((b) => [b.x, r2(-b.y), b.dir, b.width]),
 };
-writeFileSync(new URL('public/city/traffic.json', root), JSON.stringify(out));
+writeFileSync(new URL('build/city/traffic.json', root), JSON.stringify(out));
 const lanes = out.paths.filter((p) => !p.junction);
 console.log('смуг', lanes.length, 'км', (paths.filter((p) => p.edge).reduce((a, p) => a + total(p.pts), 0) / 1000).toFixed(2), 'поворотів', out.paths.length - lanes.length, 'конфліктів', turns.reduce((a, t) => a + t.p.conf.length, 0) / 2, 'глухих', lanes.filter((p) => p.dead).length, 'підходів без виїзду', lost);
 console.log('сигнали', signals.map((s, i) => `${i}:${s.name} ${heads[i].x},${heads[i].z}`), 'фази', JSON.stringify(out.groups), 'знаків', signs.length, 'бар\'єрів', out.barriers.length);

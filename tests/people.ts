@@ -1,17 +1,16 @@
 /** Перехожі без браузера: npm test */
-import { readFileSync } from 'node:fs';
 import { PEOPLE } from '../src/config/people.ts';
-import type { Level } from '../src/core/types.ts';
 import { createPeople } from '../src/game/crowd.ts';
 import type { PeopleData } from '../src/people/Paths.ts';
 import type { Threat } from '../src/people/People.ts';
 import { PhysicsWorld } from '../src/physics/PhysicsWorld.ts';
 import type { TrafficData } from '../src/traffic/Network.ts';
 import { Traffic } from '../src/traffic/Traffic.ts';
+import { build, city, json, keysAround } from './city.ts';
 
-const json = (f: string) => JSON.parse(readFileSync(new URL(`../public/city/${f}`, import.meta.url), 'utf8'));
-const cars = json('traffic.json') as TrafficData, data = json('people.json') as PeopleData, level = Object.assign(json('level.json') as Level, { signals: cars.heads, signs: cars.signs, barriers: cars.barriers });
+const cars = json('traffic.json') as TrafficData, data = json('people.json') as PeopleData, level = Object.assign(city(), { signals: cars.heads, signs: cars.signs, barriers: cars.barriers });
 const physics = await PhysicsWorld.create(level), DT = 1 / 60;
+for (const k of keysAround(level, 40, 0, 330)) build(physics, k);
 physics.step();   // будує пошук для променів
 let failed = 0;
 const check = (name: string, ok: boolean, info: string) => { if (!ok) failed++; console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}: ${info}`); };
@@ -50,7 +49,7 @@ if (!only || only === 'dodge') { // машина мчить тротуарами
   let under = 0, leaps = 0, minGap = 9, runs = 0, walls = 0, shove = 0;
   for (const [kmh, slip] of [[30, 0], [60, 0], [110, 0], [50, 0.7], [70, 1.57]]) for (const seed of [3, 14, 159]) {   // slip: машина летить боком
     const me = car(20, 40), { t, p } = world(seed, me); t.cars.length = 0;
-    const long = data.edges.map((_, i) => [i, p.paths.len[i]] as const).filter(([i, l]) => l > 40 && data.edges[i].cross === undefined && Math.abs(data.edges[i].pts[0][0]) < 180 && Math.abs(data.edges[i].pts[0][1]) < 120), [edge, len] = long[seed % long.length];
+    const long = data.edges.map((_, i) => [i, p.paths.len[i]] as const).filter(([i, l]) => l > 40 && l < 300 && data.edges[i].cross === undefined && Math.abs(data.edges[i].pts[0][0]) < 180 && Math.abs(data.edges[i].pts[0][1]) < 120), [edge, len] = long[seed % long.length];
     // розставляємо 12 людей уздовж тротуару
     p.list.splice(12); p.list.forEach((q, k) => { const s = 14 + ((len - 18) * k) / 12, a = p.paths.point(edge, k % 2 ? 1 : -1, s, -0.3); Object.assign(q, { edge, dir: k % 2 ? 1 : -1, s, best: s, next: null, x: a.x, z: a.z, px: a.x, pz: a.z, yaw: Math.atan2(a.ux, a.uz), y: physics.floor(a.x, a.z), floor: physics.floor(a.x, a.z), mood: 'walk' }); });
     let s = 0; const v = kmh / 3.6, lept = new Set<number>(); runs++;
@@ -63,7 +62,7 @@ if (!only || only === 'dodge') { // машина мчить тротуарами
 }
 if (!only || only === 'zebra') { // гравець проїжджає повз перехожих на тротуарі: ніхто не лякається; повертається до ходьби після стрибка
   const me = car(150, -8, { ux: -1, v: 14 }), { t, p } = world(8, me); let leaps = 0; t.cars.length = 0;
-  const lane = t.net, main = cars.paths.map((_, i) => i).filter((i) => !cars.paths[i].junction && lane.len[i] > 100);
+  const lane = t.net, main = cars.paths.map((_, i) => i).filter((i) => !cars.paths[i].junction && lane.len[i] > 100 && Math.hypot(cars.paths[i].pts[0][0], cars.paths[i].pts[0][1]) < 260);
   for (const id of main.slice(0, 4)) for (let s = 0; s < lane.len[id]; s += 14 * DT) { const a = lane.at(id, s, { x: 0, z: 0, ux: 0, uz: 0 }), b = lane.at(id, s + 0.5, { x: 0, z: 0, ux: 0, uz: 0 }); me.x = a.x; me.z = a.z; { const t = Math.atan2(b.ux, b.uz) - Math.atan2(a.ux, a.uz); me.turn = Math.atan2(Math.sin(t), Math.cos(t)) * 28; } me.ux = a.ux; me.uz = a.uz; me.vx = a.ux * 14; me.vz = a.uz * 14; p.step(DT, me); leaps += p.list.filter((q) => q.mood === 'leap' && q.time < DT * 1.5 && !q.onRoad).length; }
   check('звичайна їзда смугою людей на тротуарі не лякає', leaps <= 1, `стрибків ${leaps}`);
   const q = p.list[0]; q.mood = 'leap'; q.time = 0; q.span = 0.3; q.vx = 3; q.vz = 0; me.x = q.x + 30; me.v = me.vx = me.vz = 0; let back = 0; for (let i = 0; i < 6 / DT && !back; i++) { p.step(DT, me); if ((q.mood as string) === 'walk' && q.speed > 0.8) back = i * DT; }

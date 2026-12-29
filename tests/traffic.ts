@@ -1,18 +1,16 @@
 /** Рух машин без браузера: npm test. Логіка руху та зіткнення з гравцем. */
-import { readFileSync } from 'node:fs';
 import { TRAFFIC } from '../src/config/traffic.ts';
 import { VEHICLE } from '../src/config/vehicle.ts';
 import { PhysicsWorld } from '../src/physics/PhysicsWorld.ts';
 import { TrafficBodies } from '../src/physics/TrafficBodies.ts';
 import { Vehicle } from '../src/physics/Vehicle.ts';
 import { Terrain } from '../src/core/terrain.ts';
-import type { Level } from '../src/core/types.ts';
 import type { TrafficData } from '../src/traffic/Network.ts';
 import { Traffic } from '../src/traffic/Traffic.ts';
 import type { Box, Player, TrafficCar } from '../src/traffic/Traffic.ts';
+import { build, city, json, keysAround } from './city.ts';
 
-const json = (f: string) => JSON.parse(readFileSync(new URL(`../public/city/${f}`, import.meta.url), 'utf8'));
-const level = json('level.json') as Level, data = json('traffic.json') as TrafficData, land = new Terrain(level.terrain), DT = 1 / 60;
+const level = city(), data = json('traffic.json') as TrafficData, land = new Terrain(level.terrain), DT = 1 / 60;
 let failed = 0;
 const check = (name: string, ok: boolean, info: string) => { if (!ok) failed++; console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}: ${info}`); };
 const rng = (seed: number) => () => ((seed = (seed * 48271) % 2147483647) / 2147483647);
@@ -70,6 +68,7 @@ const long = (f: (i: number) => boolean) => data.paths.map((_, i) => i).filter((
 { const t = new Traffic(data, land), me = player(20, 40); t.fill(me); const t0 = performance.now(); for (let i = 0; i < 1200; i++) t.step(DT, me, () => false); check('дешево для процесора', true, `${((performance.now() - t0) / 1200).toFixed(3)} мс на крок, ${t.cars.length} з ${TRAFFIC.count} машин`); }
 // ---------- із фізикою ----------
 const physics = await PhysicsWorld.create(Object.assign(level, { signals: data.heads, signs: data.signs, barriers: data.barriers }));
+for (const k of keysAround(level, 40, 0, 330)) build(physics, k);
 /** Гравець і потік разом, як у грі. drive: керування гравця */
 const run = (t: Traffic, b: TrafficBodies, v: Vehicle, sec: number, each: (time: number) => void = () => {}, drive = { throttle: 0, steer: 0, handbrake: false }, keep = 0) => {
   let still = 0;
@@ -85,9 +84,9 @@ const run = (t: Traffic, b: TrafficBodies, v: Vehicle, sec: number, each: (time:
   check('машини з фізикою їдуть самі без збоїв', bad === 0 && near > 1, `водночас із тілами до ${near}, збитих ${bad}`);
   t.cars.length = 0; b.before(player(0, 0)); v.dispose(); physics.world.removeRigidBody(v.body);
 }
-const wide = data.paths.map((_, i) => i).filter((i) => { const p = data.paths[i], n = new Traffic(data, land).net, at = p.pts[0], e = p.pts[p.pts.length - 1], [x0, z0, x1, z1] = level.play; return !p.junction && !p.dead && n.len[i] > 60 && [at, e].every(([x, z]) => x > x0 + 5 && x < x1 - 5 && z > z0 + 5 && z < z1 - 5); })[0];
+const wide = data.paths.map((_, i) => i).filter((i) => { const p = data.paths[i], n = new Traffic(data, land).net, at = p.pts[0], e = p.pts[p.pts.length - 1], [x0, z0, x1, z1] = level.play; return !p.junction && !p.dead && n.len[i] > 60 && [at, e].every(([x, z]) => x > x0 + 5 && x < x1 - 5 && z > z0 + 5 && z < z1 - 5 && physics.ready(x, z)); })[0];
 for (const [kmh, want] of [[9, 'drive'], [25, 'wreck'], [60, 'wreck']] as const) { // удар ззаду в машину, що стоїть
-  const t = new Traffic(data, land, rng(5)), c = single(t, wide, 38, 0), at = t.net.at(wide, 22, { x: 0, z: 0, ux: 1, uz: 0 }), b = new TrafficBodies(physics, t), v = new Vehicle(physics, Vehicle.stand(physics, at.x, at.z, Math.atan2(at.ux, at.uz)));
+  const t = new Traffic(data, land, rng(5)), c = single(t, wide, 38, 0), at = t.net.at(wide, 31, { x: 0, z: 0, ux: 1, uz: 0 }), b = new TrafficBodies(physics, t), v = new Vehicle(physics, Vehicle.stand(physics, at.x, at.z, Math.atan2(at.ux, at.uz)));
   t.step(0, player(at.x, at.z), () => true); t.cars.splice(1); const hold = c.temper; c.temper = 0.02; run(t, b, v, 0.6, undefined, { throttle: 0, steer: 0, handbrake: true }, 1);
   v.body.setLinvel({ x: (at.ux * kmh) / 3.6, y: 0, z: (at.uz * kmh) / 3.6 }, true); let hit = 0, top = 0, dents = 0, modes = '', low = 9, side = 0; const x0 = c.x, z0 = c.z;
   run(t, b, v, 10, (time) => { if (c.mode !== 'drive' && !hit) { hit = time; c.temper = hold; } if (!modes.endsWith(c.mode)) modes += (modes && '>') + c.mode; if (hit) top = Math.max(top, c.v); dents += b.takeDents().length; low = Math.min(low, c.pose.p.y - land.height(c.x, c.z)); side = Math.max(side, Math.hypot(c.x - x0, c.z - z0)); }, { throttle: 0, steer: 0, handbrake: false }, 1);

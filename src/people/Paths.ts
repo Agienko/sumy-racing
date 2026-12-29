@@ -40,6 +40,13 @@ export class Paths {
     return { x: p[i - 1][0] + (p[i][0] - p[i - 1][0]) * t + uz * off, z: p[i - 1][1] + (p[i][1] - p[i - 1][1]) * t - ux * off, ux, uz };
   }
 
+  /** Чи проходить ребро ближче за r від точки */
+  near(edge: number, x: number, z: number, r: number): boolean {
+    const p = this.edges[edge].pts;
+    for (let i = 1; i < p.length; i++) { const [ax, az] = p[i - 1], ex = p[i][0] - ax, ez = p[i][1] - az, t = Math.min(1, Math.max(0, ((x - ax) * ex + (z - az) * ez) / (ex * ex + ez * ez || 1))); if (Math.hypot(ax + ex * t - x, az + ez * t - z) < r) return true; }
+    return false;
+  }
+
   /** Найближче s до точки, якщо йти в напрямку dir */
   project(edge: number, dir: 1 | -1, x: number, z: number): number {
     const p = this.edges[edge].pts, c = this.cum[edge]; let best = 1e9, s = 0;

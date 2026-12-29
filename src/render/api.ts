@@ -38,8 +38,10 @@ export interface RenderStats { backend: string; drawCalls: number; byPass: Recor
 export interface QualitySettings { reflections: boolean; bloom: boolean; shadows: boolean; lod: boolean; resolution: number }
 
 export interface GameRenderer {
-  /** seesSun: чи закривають точку будинки */
-  load(level: Level, seesSun: (p: Vec3) => boolean): Promise<void>;
+  load(level: Level): Promise<void>;
+  /** Блок міста «стовпець_рядок»: докладна земля й будинки */
+  loadTile(key: string): Promise<void>;
+  dropTile(key: string): void;
   setQuality(q: Partial<QualitySettings>): void;
   render(state: FrameState): void;
   /** Дорого: викликати кілька разів на секунду, не щокадру */

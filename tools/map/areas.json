@@ -1,18 +1,43 @@
 {
-  "pokrovska": {
-    "title": "Покровська площа біля Альтанки",
-    "origin": { "lat": 50.9068, "lon": 34.7993 },
-    "play": [-240, -112, 205, 182],
-    "view": [-430, -300, 395, 372],
+  "center": {
+    "title": "Центр Сум",
+    "origin": {"lat": 50.9068, "lon": 34.7993},
+    "play": [-480, -330, 1272, 1250],
+    "view": [-640, -480, 1400, 1400],
     "altanka": "494672865",
     "altankaShift": [0.835, 1.58],
     "bollards": [["44722922", 14, 15], ["44722925", 10, 14]],
     "styles": {
       "_": "Стиль фасаду за припущенням. photo = звірено з фото з input/photos",
-      "402101765": { "style": "redbands", "roof": "mansard", "color": "#ece8de", "source": "photo", "note": "altanka-01, -02, -04: стоїть за Альтанкою навпроти сходів; білий фасад, червоні смуги, червоний мансардний дах" },
-      "111391542": { "style": "classic", "color": "#e9e3d2" }, "167989715": { "style": "classic", "color": "#d9b98c" },
-      "402101766": { "style": "office" }, "168115788": { "style": "classic", "color": "#dcc9a0" }, "494920262": { "style": "office", "color": "#d9d4c8" }, "167299232": { "style": "soviet", "color": "#d5cdbd" },
-      "645068847": { "style": "kiosk", "color": "#5d7a52" }
-    }
+      "402101765": {"style": "redbands", "roof": "mansard", "color": "#ece8de", "source": "photo", "note": "altanka-01, -02, -04: стоїть за Альтанкою навпроти сходів; білий фасад, червоні смуги, червоний мансардний дах"},
+      "111391542": {"style": "classic", "color": "#e9e3d2"},
+      "167989715": {"style": "classic", "color": "#d9b98c"},
+      "402101766": {"style": "office"},
+      "168115788": {"style": "classic", "color": "#dcc9a0"},
+      "494920262": {"style": "office", "color": "#d9d4c8"},
+      "167299232": {"style": "soviet", "color": "#d5cdbd"},
+      "645068847": {"style": "kiosk", "color": "#5d7a52"},
+      "636849256": {"roof": "hipped", "levels": 4, "source": "photo", "note": "spaso-*"},
+      "207160392": {"roof": "hipped", "levels": 5, "source": "photo", "note": "troitsky-*"},
+      "236836630": {"roof": "hipped", "levels": 3, "source": "photo", "note": "voskresenska-*"},
+      "168115798": {"style": "fins", "color": "#c9c6bd", "levels": 4, "roof": "flat", "source": "photo", "note": "soborna: бетонні вертикальні ребра над вікнами"},
+      "1334376975": {"style": "sober", "color": "#eeece6", "levels": 5, "roof": "hipped", "source": "photo", "note": "soborna: біла п'ятиповерхівка з балконами на розі площі"},
+      "168115786": {"style": "classic", "color": "#c9d6d6", "source": "photo", "dome": true, "note": "soborna: блідо-блакитний, сірий купол на розі"},
+      "168115809": {"style": "classic", "color": "#a9cfcb", "levels": 2, "source": "photo", "note": "soborna: двоповерхова бірюзова крамниця"},
+      "168115792": {"style": "sober", "color": "#e8e6df", "source": "street", "note": "загальний вигляд Соборної: світлі фасади з балконами"},
+      "168115801": {"style": "sober", "color": "#eae3d2", "source": "street", "note": "загальний вигляд Соборної: світлі фасади з балконами"},
+      "504096486": {"style": "sober", "color": "#e4e2da", "source": "street", "note": "загальний вигляд Соборної: світлі фасади з балконами"},
+      "244725991": {"style": "sober", "color": "#ece6da", "source": "street", "note": "загальний вигляд Соборної: світлі фасади з балконами"},
+      "402101768": {"style": "classic", "color": "#dfe3df", "source": "street"},
+      "402101770": {"style": "classic", "color": "#e6d9b8", "source": "street"},
+      "402101772": {"style": "classic", "color": "#e0cfc0", "source": "street"},
+      "244725992": {"style": "classic", "color": "#d9e2dc", "source": "street"},
+      "427503730": {"style": "classic", "color": "#e5dcc6", "source": "street"},
+      "402105800": {"style": "classic", "color": "#e2ddd0", "source": "street"},
+      "168115789": {"style": "classic", "color": "#dcd8cc", "source": "street"}
+    },
+    "tile": 320,
+    "landmarks": {"636849256": "spaso", "207160392": "troitsky", "236836630": "voskr", "636982628": "bell"},
+    "water": {"_": "Рівень води, м від Альтанки. Псел: за висотами Copernicus у межах контуру річки; Сумка: на 0.4 м нижче найнижчої землі біля неї", "psel": -16.2, "sumka": -10.9}
   }
 }

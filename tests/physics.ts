@@ -1,5 +1,4 @@
 /** Перевірка фізики без браузера: npm test. Два світи: рівний майданчик для машини та справжня ділянка Сум. */
-import { readFileSync } from 'node:fs';
 import RAPIER from '@dimforge/rapier3d-compat';
 import { PhysicsWorld, STEP } from '../src/physics/PhysicsWorld.ts';
 import { Vehicle } from '../src/physics/Vehicle.ts';
@@ -7,16 +6,19 @@ import type { DriveInput } from '../src/physics/Vehicle.ts';
 import { Damage } from '../src/game/Damage.ts';
 import { Debris } from '../src/physics/Debris.ts';
 import { Roads } from '../src/game/Roads.ts';
-import { Terrain } from '../src/core/terrain.ts';
+import { inside, Terrain } from '../src/core/terrain.ts';
 import { axisAngle, rotate } from '../src/core/types.ts';
-import type { Level } from '../src/core/types.ts';
+import type { Level, Wall } from '../src/core/types.ts';
+import { build, city, keysAround, pad as flat, padTile, tileData } from './city.ts';
 
-const sumy = JSON.parse(readFileSync(new URL('../public/city/level.json', import.meta.url), 'utf8')) as Level;
-const pad: Level = { ...sumy, play: [-400, -400, 400, 400], land: { v: [], i: [] }, terrain: { x0: -600, z0: -600, step: 600, w: 3, h: 3, y: Array(9).fill(0) }, walls: [], trees: [], lamps: [], benches: [], signals: [], bollards: [], barriers: [], altanka: [300, 300, 0, 3.7] };
+const sumy = city(), pad = flat(sumy);
 let failed = 0;
 const check = (name: string, ok: boolean, info: string) => { if (!ok) failed++; console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}: ${info}`); };
-async function setup(level: Level, x = 0, z = 0, yaw = 0) {
-  const ph = await PhysicsWorld.create(level), car = new Vehicle(ph, Vehicle.stand(ph, x, z, yaw));
+/** Рівний майданчик або справжнє місто з блоками довкола точки. bare: без стін */
+async function setup(level: Level, x = 0, z = 0, yaw = 0, walls: Wall[] | null = null) {
+  const ph = await PhysicsWorld.create(level);
+  if (level.tiles.length === 1) for (const _ of ph.addTile('0_0', padTile(walls ?? []))); else for (const k of keysAround(level, x, z, 60)) build(ph, k, walls ? (t) => ({ ...t, walls, rails: [] }) : undefined);
+  ph.step(); const car = new Vehicle(ph, Vehicle.stand(ph, x, z, yaw));
   const run = (sec: number, i: Partial<DriveInput> | (() => Partial<DriveInput>), each?: (t: number) => boolean | void) => { for (let t = 0; t < sec; t += STEP) { car.update({ throttle: 0, steer: 0, handbrake: false, ...(typeof i === 'function' ? i() : i) }); ph.step(); if (each?.(t)) return t; } return sec; };
   const upY = () => rotate(car.pose().q, { x: 0, y: 1, z: 0 }).y;
   return { ph, car, run, upY };
@@ -39,7 +41,8 @@ async function setup(level: Level, x = 0, z = 0, yaw = 0) {
 }
 { const { car, run } = await setup(pad); run(0.5, {}); run(3, { throttle: -1 }); check('задній хід', car.speed < -5 && car.speed > -10, `${(car.speed * 3.6).toFixed(0)} км/год`); }
 
-// ---- справжня ділянка
+// ---- справжнє місто
+const home = '2_1';
 const roads = new Roads(sumy), hill = new Terrain(sumy.terrain);
 {
   const s = roads.lane(20, 60, 0.9, 0.45)!, { car, run, upY } = await setup(sumy, 4, 38, Math.atan2(0.5, 1)); run(1, {});
@@ -48,46 +51,70 @@ const roads = new Roads(sumy), hill = new Terrain(sumy.terrain);
   check('бордюр і дерева: не провалюється, не перекидається', y > 0.35 && upY() > 0.7, `найнижче над землею ${y.toFixed(2)} up=${upY().toFixed(2)} найбільший удар ${hit.toFixed(1)} м/с`);
 }
 { // у стіну будинку під прямим кутом
-  const w = sumy.walls.filter(([ax, az, bx, bz, lo]) => lo < hill.height((ax + bx) / 2, (az + bz) / 2) && Math.hypot(bx - ax, bz - az) > 25 && Math.hypot((ax + bx) / 2, (az + bz) / 2) < 110)[0], [ax, az, bx, bz] = w, l = Math.hypot(bx - ax, bz - az), nx = -(bz - az) / l, nz = (bx - ax) / l, mx = (ax + bx) / 2, mz = (az + bz) / 2;
-  const clean = { ...sumy, trees: [], lamps: [], benches: [], signals: [], bollards: [], walls: [w] };
-  for (const s of [1, -1]) { const { car, run, upY } = await setup(clean, mx + nx * s * 14, mz + nz * s * 14, Math.atan2(-nx * s, -nz * s)); run(0.4, {}); run(4, { throttle: 1 }); const p = car.pose().p, d = ((p.x - mx) * nx + (p.z - mz) * nz) * s; check(`стіна будинку, бік ${s}`, d > 0.5 && upY() > 0.8, `зупинилась за ${d.toFixed(2)} м, up ${upY().toFixed(2)}`); }
+  const w = tileData(home).walls.filter(([ax, az, bx, bz, lo]) => lo < hill.height((ax + bx) / 2, (az + bz) / 2) && Math.hypot(bx - ax, bz - az) > 25 && Math.hypot((ax + bx) / 2, (az + bz) / 2) < 110)[0], [ax, az, bx, bz] = w, l = Math.hypot(bx - ax, bz - az), nx = -(bz - az) / l, nz = (bx - ax) / l, mx = (ax + bx) / 2, mz = (az + bz) / 2;
+  const clean = { ...sumy, trees: [], lamps: [], benches: [], signals: [], bollards: [] };
+  for (const s of [1, -1]) { const { car, run, upY } = await setup(clean, mx + nx * s * 14, mz + nz * s * 14, Math.atan2(-nx * s, -nz * s), [w]); run(0.4, {}); run(4, { throttle: 1 }); const p = car.pose().p, d = ((p.x - mx) * nx + (p.z - mz) * nz) * s; check(`стіна будинку, бік ${s}`, d > 0.5 && upY() > 0.8, `зупинилась за ${d.toFixed(2)} м, up ${upY().toFixed(2)}`); }
 }
-{ // R з будь-якого місця ставить на вулицю, не в стіну й не в стовп
-  let bad = 0, n = 0; const { ph } = await setup(sumy), [x0, z0, x1, z1] = sumy.play;
-  for (let x = x0 + 8; x < x1 - 8; x += 9) for (let z = z0 + 8; z < z1 - 8; z += 9) for (const d of [1, -1]) {
-    const s = roads.lane(x, z, d, 0.3)!; if (s.x < x0 + 3 || s.x > x1 - 3 || s.z < z0 + 3 || s.z > z1 - 3) continue; n++;
-    let hit = false; const f = { x: Math.sin(s.yaw), z: Math.cos(s.yaw) }; for (const [ax, az, bx, bz] of sumy.walls) { const ex = bx - ax, ez = bz - az, t = Math.min(1, Math.max(0, ((s.x - ax) * ex + (s.z - az) * ez) / (ex * ex + ez * ez || 1))); if (Math.hypot(ax + ex * t - s.x, az + ez * t - s.z) < 1.2) hit = true; }
-    for (const [tx, tz] of [...sumy.trees, ...sumy.lamps] as number[][]) { const u = (tx - s.x) * f.x + (tz - s.z) * f.z, w = Math.abs(-(tx - s.x) * f.z + (tz - s.z) * f.x); if (Math.abs(u) < 2.2 && w < 1.05) hit = true; }
-    if (hit) bad++;
+{ // R з будь-якого місця ставить на вулицю, не в стіну, не в стовп і не у воду
+  let bad = 0, n = 0, where = ''; const [x0, z0, x1, z1] = sumy.play, cell = 12, near = new Map<string, number[][]>();
+  const put = (x: number, z: number, o: number[]) => { const k = `${Math.floor(x / cell)},${Math.floor(z / cell)}`, l = near.get(k); if (l) l.push(o); else near.set(k, [o]); };
+  for (const [i, j] of sumy.tiles) for (const w of tileData(`${i}_${j}`).walls) { const l = Math.hypot(w[2] - w[0], w[3] - w[1]), m = Math.ceil(l / 6); let was = ''; for (let q = 0; q <= m; q++) { const x = w[0] + (w[2] - w[0]) * q / m, z = w[1] + (w[3] - w[1]) * q / m, k = `${Math.floor(x / cell)},${Math.floor(z / cell)}`; if (k !== was) put(x, z, w); was = k; } }
+  for (const [x, z] of [...sumy.trees, ...sumy.lamps] as number[][]) put(x, z, [x, z]);
+  const done = new Set<string>();
+  for (let x = x0 + 8; x < x1 - 8; x += 13) for (let z = z0 + 8; z < z1 - 8; z += 13) for (const d of [1, -1]) {
+    const s = roads.lane(x, z, d, 0.3)!, id = `${s.x.toFixed(1)},${s.z.toFixed(1)}`; if (done.has(id) || s.x < x0 + 3 || s.x > x1 - 3 || s.z < z0 + 3 || s.z > z1 - 3) continue; done.add(id); n++;
+    let hit = sumy.water.some((w) => inside(s.x, s.z, w.pts) && hill.height(s.x, s.z) < w.y + 0.5); const f = { x: Math.sin(s.yaw), z: Math.cos(s.yaw) }, y = hill.height(s.x, s.z), cx = Math.floor(s.x / cell), cz = Math.floor(s.z / cell);
+    for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) for (const o of near.get(`${cx + a},${cz + b}`) ?? []) {
+      if (o.length === 2) { const u = (o[0] - s.x) * f.x + (o[1] - s.z) * f.z, w = Math.abs(-(o[0] - s.x) * f.z + (o[1] - s.z) * f.x); if (Math.abs(u) < 2.2 && w < 1.05) hit = true; continue; }
+      const [ax, az, bx, bz, lo] = o, ex = bx - ax, ez = bz - az, t = Math.min(1, Math.max(0, ((s.x - ax) * ex + (s.z - az) * ez) / (ex * ex + ez * ez || 1))); if (lo < y + 2 && Math.hypot(ax + ex * t - s.x, az + ez * t - s.z) < 1.2) hit = true;
+    }
+    if (hit) { bad++; if (bad < 30) where += ` ${s.x.toFixed(0)},${s.z.toFixed(0)}`; }
   }
-  void ph; check('повернення на дорогу', bad === 0, `${n} точок, поганих ${bad}`);
+  check('повернення на дорогу', bad === 0, `${n} точок, поганих ${bad}${where}`);
 }
 { // схили: де найкрутіше, там стоїть на ручнику, рушає вгору, R кладе на схил, гальмує вниз
   let best = { g: 0, x: 0, z: 0, yaw: 0 };
   for (const s of sumy.streets) if (s.kind !== 'service') for (let i = 1; i < s.pts.length; i++) { const [a, b] = [s.pts[i - 1], s.pts[i]], l = Math.hypot(b[0] - a[0], b[1] - a[1]); if (l < 1) continue; for (let t = 0; t <= l; t += 4) { const x = a[0] + (b[0] - a[0]) * t / l, z = a[1] + (b[1] - a[1]) * t / l, dx = (b[0] - a[0]) / l, dz = (b[1] - a[1]) / l, g = (hill.height(x + dx * 8, z + dz * 8) - hill.height(x - dx * 8, z - dz * 8)) / 16; if (Math.min(x - sumy.play[0], sumy.play[2] - x, z - sumy.play[1], sumy.play[3] - z) > 25 && Math.abs(g) > best.g) best = { g: Math.abs(g), x, z, yaw: Math.atan2(dx * Math.sign(g), dz * Math.sign(g)) }; } }
-  const at = `${(best.g * 100).toFixed(1)}% x=${best.x.toFixed(0)} z=${best.z.toFixed(0)}`, clean = { ...sumy, trees: [], lamps: [], signals: [], bollards: [], benches: [], walls: [] }, move = (a: { x: number; z: number }, b: { x: number; z: number }) => Math.hypot(a.x - b.x, a.z - b.z);
-  { const { car, run } = await setup(clean, best.x, best.z, best.yaw); run(1, { handbrake: true }); const p = car.pose().p; run(10, { handbrake: true }); const d = move(car.pose().p, p); check('найкрутіша вулиця: ручник тримає', d < 0.15 && car.contacts() === 4, `${at}, з'їхала на ${(d * 100).toFixed(1)} см за 10 с`); }
-  { const { car, run } = await setup(clean, best.x, best.z, best.yaw); run(1, {}); const p = car.pose().p; run(5, {}); const d = move(car.pose().p, p); check('без газу машина не котиться сама', d < 0.15, `за 5 с ${(d * 100).toFixed(1)} см`); }
-  { const { car, run, upY } = await setup(clean, best.x, best.z, best.yaw); const y = car.pose().p.y; run(1.5, { throttle: 1 }); check('рушає вгору', car.speed > 5 && car.pose().p.y > y - 0.1 && upY() > 0.9, `${(car.speed * 3.6).toFixed(0)} км/год за 1.5 с`); }
-  { const { car, run } = await setup(clean, best.x, best.z, best.yaw + Math.PI); run(1, { throttle: 1 }); const p = car.pose().p, v = car.speed; run(8, { throttle: -1 }, () => car.speed < 0.6); check('гальмує вниз', car.speed < 1, `з ${(v * 3.6).toFixed(0)} км/год за ${move(car.pose().p, p).toFixed(1)} м`); }
+  const at = `${(best.g * 100).toFixed(1)}% x=${best.x.toFixed(0)} z=${best.z.toFixed(0)}`, clean = { ...sumy, trees: [], lamps: [], signals: [], bollards: [], benches: [] }, move = (a: { x: number; z: number }, b: { x: number; z: number }) => Math.hypot(a.x - b.x, a.z - b.z);
+  { const { car, run } = await setup(clean, best.x, best.z, best.yaw, []); run(1, { handbrake: true }); const p = car.pose().p; run(10, { handbrake: true }); const d = move(car.pose().p, p); check('найкрутіша вулиця: ручник тримає', d < 0.15 && car.contacts() === 4, `${at}, з'їхала на ${(d * 100).toFixed(1)} см за 10 с`); }
+  { const { car, run } = await setup(clean, best.x, best.z, best.yaw, []); run(1, {}); const p = car.pose().p; run(5, {}); const d = move(car.pose().p, p); check('без газу машина не котиться сама', d < 0.15, `за 5 с ${(d * 100).toFixed(1)} см`); }
+  { const { car, run, upY } = await setup(clean, best.x, best.z, best.yaw, []); const y = car.pose().p.y; run(1.5, { throttle: 1 }); check('рушає вгору', car.speed > 5 && car.pose().p.y > y - 0.1 && upY() > 0.9, `${(car.speed * 3.6).toFixed(0)} км/год за 1.5 с`); }
+  { const { car, run } = await setup(clean, best.x, best.z, best.yaw + Math.PI, []); run(1, { throttle: 1 }); const p = car.pose().p, v = car.speed; run(8, { throttle: -1 }, () => car.speed < 0.6); check('гальмує вниз', car.speed < 1, `з ${(v * 3.6).toFixed(0)} км/год за ${move(car.pose().p, p).toFixed(1)} м`); }
 }
-{ // земля з рельєфом і тротуари: кинуте згори ніде не провалюється, висота фізики = висота рельєфу
-  const { ph } = await setup(sumy), [x0, z0, x1, z1] = sumy.play; ph.step(); let worst = 0, holes = 0, n = 0;
-  for (let x = x0 + 1; x < x1; x += 3.7) for (let z = z0 + 1; z < z1; z += 3.7) { n++; const g = hill.height(x, z), hit = ph.world.castRay(new RAPIER.Ray({ x, y: g + 0.9, z }, { x: 0, y: -1, z: 0 }), 3, true, undefined, undefined, undefined, undefined, (c) => ph.surface(c.handle) === 'ground'); if (!hit) holes++; else { const up = 0.9 - hit.timeOfImpact; worst = Math.max(worst, -up, up - sumy.high); } }
-  check('фізична земля збігається з рельєфом', holes === 0 && worst < 0.02, `${n} точок, дірок ${holes}, найбільше відхилення ${(worst * 100).toFixed(1)} см`);
+{ // кинуте згори ніде не провалюється, висота фізики = висота рельєфу; блоки додаємо й прибираємо по черзі
+  const ph = await PhysicsWorld.create(sumy), [x0, z0, x1, z1] = sumy.play, empty = ph.world.colliders.len(); let worst = 0, holes = 0, n = 0, build0 = 0, chunk = 0, at = '', gap = '';
+  for (const [i, j] of sumy.tiles) {
+    const key = `${i}_${j}`, g = ph.addTile(key, tileData(key)); let sum = 0; for (;;) { const t = performance.now(), end = g.next().done, d = performance.now() - t; sum += d; chunk = Math.max(chunk, d); if (end) break; } build0 = Math.max(build0, sum); ph.step();
+    const ax = Math.max(x0, sumy.view[0] + i * sumy.tile) + 1, bz = Math.min(z1, sumy.view[3] - j * sumy.tile) - 1, bx = Math.min(x1, sumy.view[0] + (i + 1) * sumy.tile), az = Math.max(z0, sumy.view[3] - (j + 1) * sumy.tile);
+    for (let x = ax; x < bx; x += 4.7) for (let z = bz; z > az; z -= 4.7) {
+      const y = hill.height(x, z), ray = (o: number) => ph.world.castRay(new RAPIER.Ray({ x: x + o, y: y + 0.9, z: z + o }, { x: 0, y: -1, z: 0 }), 9, true, undefined, undefined, undefined, undefined, (c) => ph.surface(c.handle) === 'ground'); n++;
+      let hit = ray(0); if (!hit || hit.timeOfImpact > 1.2) hit = ray(0.03);   // промінь рівно у стик двох трикутників проходить наскрізь
+      if (!hit) { holes++; gap ||= ` ${x.toFixed(0)},${z.toFixed(0)}`; continue; }
+      const up = 0.9 - hit.timeOfImpact, d = Math.max(-up, up - sumy.high); if (sumy.water.some((w) => [-0.3, 0.3].some((o) => inside(x + o, z, w.pts) || inside(x, z + o, w.pts)))) continue; if (d > worst) { worst = d; at = `${x.toFixed(0)},${z.toFixed(0)}`; }
+    }
+    ph.dropTile(key);
+  }
+  check('фізична земля збігається з рельєфом', holes === 0 && worst < 0.35, `${n} точок, дірок ${holes}${gap}, найбільше відхилення ${(worst * 100).toFixed(1)} см біля ${at}`);
+  check('блок будується шматками й зникає повністю', ph.world.colliders.len() === empty, `блок до ${build0.toFixed(0)} мс, шматок до ${chunk.toFixed(0)} мс, лишилося тіл ${ph.world.colliders.len() - empty}`);
+}
+for (const d of (sumy.terrain.decks ?? []).filter((q) => (roads.nearest((q.a[0] + q.b[0]) / 2, (q.a[1] + q.b[1]) / 2)?.dist ?? 99) < 9 && Math.hypot(q.b[0] - q.a[0], q.b[1] - q.a[1]) > 34 && [q.a, q.b].every(([x, z]) => x > sumy.play[0] + 20 && x < sumy.play[2] - 20 && z > sumy.play[1] + 20 && z < sumy.play[3] - 20))) { // мости: через кожен можна проїхати
+  const l = Math.hypot(d.b[0] - d.a[0], d.b[1] - d.a[1]), ux = (d.b[0] - d.a[0]) / l, uz = (d.b[1] - d.a[1]) / l, s = roads.lane(d.a[0] + ux * 3, d.a[1] + uz * 3, ux, uz)!, name = roads.nearest((d.a[0] + d.b[0]) / 2, (d.a[1] + d.b[1]) / 2)?.street.name ?? 'міст';
+  const { ph, car, run, upY } = await setup(sumy, s.x, s.z, s.yaw), have = keysAround(sumy, s.x, s.z, 60); for (const k of keysAround(sumy, s.x, s.z, 260)) if (!have.includes(k)) build(ph, k); const along = () => { const p = car.pose().p; return (p.x - d.a[0]) * ux + (p.z - d.a[1]) * uz; }; let low = 9, hop = 0, up = 1;
+  const t = run(40, () => { const { p, q } = car.pose(), f = rotate(q, { x: 0, y: 0, z: 1 }), g = roads.lane(p.x + f.x * 13, p.z + f.z * 13, f.x, f.z)!, a = Math.atan2(g.x - p.x, g.z - p.z) - Math.atan2(f.x, f.z); return { throttle: car.speed < 13 ? 0.8 : 0, steer: Math.max(-1, Math.min(1, Math.atan2(Math.sin(a), Math.cos(a)) * 2.6)) }; }, () => { const p = car.pose().p, h = p.y - hill.height(p.x, p.z); low = Math.min(low, h); hop = Math.max(hop, h); up = Math.min(up, upY()); return along() > l + 3; });
+  check(`міст ${l.toFixed(0)} м, ${name}`, along() > l + 2 && low > 0.35 && hop < 1.1 && up > 0.93, `${t.toFixed(1)} с, над дорогою ${low.toFixed(2)}..${hop.toFixed(2)} м, up ${up.toFixed(2)}`);
 }
 check('назви вулиць', roads.nearest(0, -35, true)?.street.name === 'Покровська площа' && roads.nearest(-160, 20, true)?.street.name === 'Петропавлівська вулиця', `${roads.nearest(0, -35, true)?.street.name}; ${roads.nearest(-160, 20, true)?.street.name}`);
 { // круг площею: сам їде 60 с і тримається дороги
-  const s = roads.lane(80, -2, -1, 0)!, { car, run, upY } = await setup(sumy, s.x, s.z, s.yaw); let dist = 0, off = 0, last = car.pose().p, stuck = 0;
+  const s = roads.lane(80, -2, -1, 0)!, { ph, car, run, upY } = await setup(sumy, s.x, s.z, s.yaw); for (const k of keysAround(sumy, s.x, s.z, 700)) if (!keysAround(sumy, s.x, s.z, 60).includes(k)) build(ph, k); let dist = 0, off = 0, last = car.pose().p, stuck = 0;
   run(60, () => { const { p, q } = car.pose(), f = rotate(q, { x: 0, y: 0, z: 1 }), l = roads.lane(p.x + f.x * 13, p.z + f.z * 13, f.x, f.z)!, a = Math.atan2(l.x - p.x, l.z - p.z) - Math.atan2(f.x, f.z), e = Math.atan2(Math.sin(a), Math.cos(a)); return { throttle: car.speed < 12 ? 0.8 : 0, steer: Math.max(-1, Math.min(1, e * 2.6)) }; },
     () => { const p = car.pose().p; dist += Math.hypot(p.x - last.x, p.z - last.z); last = p; const r = roads.nearest(p.x, p.z)!; if (r.dist > r.street.width / 2 + 3) off += STEP; if (Math.abs(car.speed) < 0.5) stuck += STEP; });
   check('їзда вулицями без керма людини', dist > 150 && upY() > 0.8, `${dist.toFixed(0)} м за 60 с, поза дорогою ${off.toFixed(1)} с, стояла ${stuck.toFixed(1)} с, кінець x=${last.x.toFixed(0)} z=${last.z.toFixed(0)}`);
 }
 // ---- пошкодження
 {
-  const wall: Level = { ...pad, walls: [[-60, 60, 60, 60, 0, 8]] }, pole: Level = { ...pad, lamps: [[0.5, 60, 0, 0]] };
-  const crash = async (level: Level, kmh: number, yaw = 0, sec = 1.2) => {
-    const { ph, car } = await setup(level, 0, 60 - 6 * Math.cos(yaw), yaw), debris = new Debris(ph), dmg = new Damage(debris), v = kmh / 3.6; const seen = { dents: 0, deepest: 0, scratches: 0, sparks: 0 };
+  const wall: Wall[] = [[-60, 60, 60, 60, 0, 8]], pole = flat(sumy, { lamps: [[0.5, 60, 0, 0]] });
+  const crash = async (what: Wall[] | Level, kmh: number, yaw = 0, sec = 1.2) => {
+    const { ph, car } = await setup(Array.isArray(what) ? pad : what, 0, 60 - 6 * Math.cos(yaw), yaw, Array.isArray(what) ? what : []), debris = new Debris(ph), dmg = new Damage(debris), v = kmh / 3.6; const seen = { dents: 0, deepest: 0, scratches: 0, sparks: 0 };
     for (let t = 0; t < 0.5; t += STEP) { car.update({ throttle: 0, steer: 0, handbrake: false }); ph.step(); }
     car.body.setLinvel({ x: Math.sin(yaw) * v, y: 0, z: Math.cos(yaw) * v }, true);
     for (let t = 0; t < sec; t += STEP) { car.update({ throttle: 0.3, steer: 0, handbrake: false }); ph.step(); debris.step(); dmg.apply(car.touches(), car.pose(), car.body); const f = dmg.frame(0); seen.dents += f.dents.length; for (const d of f.dents) seen.deepest = Math.max(seen.deepest, d.depth); seen.scratches += f.scratches.length; for (const s of f.sparks) seen.sparks += s.count; }

@@ -6,12 +6,12 @@
  * Чого немає в карті, те позначено: heightSource, source, styleSource.
  * У дані йдуть лише дозволені теги. Військові, енергетичні й подібні об'єкти відкидаємо, назв установ не беремо.
  */
-import { readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import ClipperLib from 'clipper-lib';
 import earcut from 'earcut';
 import { readOsm } from './osm.mjs';
 
-const areaName = process.argv[2] ?? 'pokrovska', root = new URL('../../', import.meta.url);
+const areaName = process.argv[2] ?? 'center', root = new URL('../../', import.meta.url);
 const cfg = JSON.parse(readFileSync(new URL('areas.json', import.meta.url), 'utf8'))[areaName];
 
 const { nodes, ways, rels } = readOsm(root, cfg.origin);
@@ -29,7 +29,21 @@ const offset = (paths, d, end = C.EndType.etClosedPolygon, join = C.JoinType.jtR
 const line = (pts, w, end = C.EndType.etOpenRound) => offset([pts.map(up)], w / 2, end);
 const area = (paths) => paths.reduce((a, p) => a + C.Clipper.Area(p), 0) / S / S;
 const box = ([a, b, c, d]) => [ring([[a, b], [c, b], [c, d], [a, d]])];
-const inside = (p, paths) => { let n = 0; const q = up(p); for (const r of paths) if (C.Clipper.PointInPolygon(q, r)) n += C.Clipper.Orientation(r) ? 1 : -1; return n > 0; };
+/** Індекс великих контурів: ребра розкладено по смугах 4 м, тож точку перевіряємо лише проти кількох ребер */
+const ROW = 4 * S, indexes = new WeakMap();
+const indexOf = (paths) => {
+  let ix = indexes.get(paths); if (ix) return ix; ix = new Map();
+  for (const r of paths) for (let i = 0; i < r.length; i++) { const a = r[i], b = r[(i + 1) % r.length]; if (a.Y === b.Y) continue; for (let k = Math.floor(Math.min(a.Y, b.Y) / ROW); k <= Math.floor(Math.max(a.Y, b.Y) / ROW); k++) { const l = ix.get(k); if (l) l.push(a.X, a.Y, b.X, b.Y); else ix.set(k, [a.X, a.Y, b.X, b.Y]); } }
+  indexes.set(paths, ix); return ix;
+};
+const inside = (p, paths) => {
+  const q = up(p), l = indexOf(paths).get(Math.floor(q.Y / ROW)); if (!l) return false; let n = 0;
+  for (let i = 0; i < l.length; i += 4) { const ay = l[i + 1], by = l[i + 3]; if ((ay > q.Y) === (by > q.Y)) continue; if (l[i] + ((q.Y - ay) / (by - ay)) * (l[i + 2] - l[i]) > q.X) n += by > ay ? 1 : -1; }
+  return n > 0;
+};
+const bound = (paths) => { let a = 1e15, b = 1e15, c = -1e15, d = -1e15; for (const r of paths) for (const p of r) { a = Math.min(a, p.X); b = Math.min(b, p.Y); c = Math.max(c, p.X); d = Math.max(d, p.Y); } return [a, b, c, d]; };
+const meet = (a, b) => a[0] <= b[2] && b[0] <= a[2] && a[1] <= b[3] && b[1] <= a[3];
+const T0 = Date.now(), lap = (name) => { if (process.env.LAPS) console.log(((Date.now() - T0) / 1000).toFixed(1), name); };
 /** Дерево контурів -> [зовнішній контур, ...дірки] */
 const shapes = (paths) => { const c = new C.Clipper(), t = new C.PolyTree(); if (paths.length) c.AddPaths(paths, C.PolyType.ptSubject, true); c.Execute(C.ClipType.ctUnion, t, NZ, NZ); return C.JS.PolyTreeToExPolygons(t).map((e) => [e.outer, ...e.holes].map((r) => r.map(down))); };
 const r2 = (v) => Math.round(v * 100) / 100, r3 = (v) => Math.round(v * 1000) / 1000;
@@ -53,7 +67,7 @@ const onGrid = (paths) => {
 /** Точки на лінії там, де вона перетинає сітку */
 const lineOnGrid = (r) => r.flatMap((a, i) => { const b = r[(i + 1) % r.length], ts = new Set(); for (const f of LINES) { const p = f(a), q = f(b); for (let c = Math.floor(Math.min(p, q)) + 1; c < Math.max(p, q); c++) ts.add((c - p) / (q - p)); } return [a, ...[...ts].filter((t) => t > 1e-4 && t < 1 - 1e-4).sort((x, y) => x - y).map((t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t])]; });
 /** Шматок рельєфу для ділянки, у метрах відносно Альтанки. pads: рівні майданчики [x, y, радіус] */
-const terrainFor = (rect, ref, pads) => {
+const terrainFor = (rect, ref, pads, shape) => {
   const i0 = Math.floor((rect[0] - TR.x0) / CELL) - 1, j0 = Math.floor((rect[1] - TR.y0) / CELL) - 1, w = Math.ceil((rect[2] - rect[0]) / CELL) + 4, h = Math.ceil((rect[3] - rect[1]) / CELL) + 4, x0 = TR.x0 + i0 * CELL, y0 = TR.y0 + j0 * CELL;
   const near = (p) => TR.z[Math.round((p[1] - TR.y0) / CELL) * TR.w + Math.round((p[0] - TR.x0) / CELL)] / 100, zero = near(ref);
   const z = Array.from({ length: w * h }, (_, k) => TR.z[(j0 + Math.floor(k / w)) * TR.w + i0 + (k % w)] / 100 - zero);
@@ -63,7 +77,7 @@ const terrainFor = (rect, ref, pads) => {
     d.forEach((q, k) => { const t = Math.min(1, Math.max(0, (q - wide) / 20)); z[k] = level + (z[k] - level) * t * t * (3 - 2 * t); });
   }
   const base = z[Math.round((ref[1] - y0) / CELL) * w + Math.round((ref[0] - x0) / CELL)];   // нуль висоти = майданчик Альтанки
-  return { x0, y0, step: CELL, w, h, z: z.map((v) => r3(v - base)), ref: r3(zero + base) };
+  const T = { x0, y0, step: CELL, w, h, z: z.map((v) => r3(v - base)), ref: r3(zero + base) }; shape(T); T.z = T.z.map(r3); return T;
 };
 const relRings = (rel) => {   // склеює відрізки зв'язку в кільця
   const make = (role) => {
@@ -82,6 +96,7 @@ const view = box(cfg.view), play = box(cfg.play);
 const grab = (f) => objects.filter((o) => f(o.tags) && !sensitive(o.tags)).map((o) => ({ id: o.id, tags: o.tags, paths: and(o.paths(), view) })).filter((o) => o.paths.length);
 const banned = union(...objects.filter((o) => sensitive(o.tags)).map((o) => o.paths()));
 
+const num0 = (v) => (Number.isFinite(parseFloat(v)) ? parseFloat(v) : undefined);
 // ---------- вулиці ----------
 const ROAD = { primary: 7, secondary: 7, tertiary: 7, residential: 6.5, unclassified: 6, primary_link: 5.5, secondary_link: 5.5, service: 4.5, living_street: 5.5 };
 const touches = (pts) => pts.some(([x, y]) => x > cfg.view[0] && x < cfg.view[2] && y > cfg.view[1] && y < cfg.view[3]);
@@ -91,28 +106,62 @@ for (const w of ways.values()) {
   const lanes = Number(t.lanes) || (h === 'service' ? 1 : t.oneway === 'yes' ? 1 : 2);
   streets.push({ id: w.id, name: t.name ?? null, kind: h, lanes, lanesSource: t.lanes ? 'osm' : 'estimated', oneway: t.oneway === 'yes', maxspeed: Number(t.maxspeed) || (h === 'service' ? 20 : 50), width: Number(t.lanes) ? lanes * 3.4 + 0.6 : ROAD[h], pts: w.pts });
 }
+// ширина провулків у мапі не вказана: якщо припущена зачіпає будинок, звужуємо вулицю
+{
+  const sides = [...ways.values()].filter((w) => w.tags.building && touches(w.pts)).flatMap((w) => w.pts.slice(1).map((p, i) => [w.pts[i], p])), near = (p, a, b) => { const e = [b[0] - a[0], b[1] - a[1]], t = Math.min(1, Math.max(0, ((p[0] - a[0]) * e[0] + (p[1] - a[1]) * e[1]) / (e[0] ** 2 + e[1] ** 2 || 1))); return Math.hypot(a[0] + e[0] * t - p[0], a[1] + e[1] * t - p[1]); }, told = [];
+  for (const s of streets) {
+    if (s.lanesSource === 'osm' || s.kind === 'service') continue;
+    let d = 99; for (let i = 1; i < s.pts.length; i++) { const [a, b] = [s.pts[i - 1], s.pts[i]], r = s.width / 2 + 1; for (const [p, q] of sides) { if (Math.max(p[0], q[0]) < Math.min(a[0], b[0]) - r || Math.min(p[0], q[0]) > Math.max(a[0], b[0]) + r || Math.max(p[1], q[1]) < Math.min(a[1], b[1]) - r || Math.min(p[1], q[1]) > Math.max(a[1], b[1]) + r) continue; d = Math.min(d, near(p, a, b), near(q, a, b), near(a, p, q), near(b, p, q)); } }
+    if (d < s.width / 2 + 0.5) { const was = s.width; s.width = Math.max(3.4, Math.min(s.width, 2 * (d - 0.5))); if (s.width < 5.4) s.lanes = 1; told.push(`${s.name} ${was}->${s.width.toFixed(1)} (${d.toFixed(1)})`); }
+  }
+  console.log('звужено біля будинків', told.join(', '));
+}
 const buffers = new Map(streets.map((s) => [s, line(s.pts, s.width)]));
+const boxOf = new Map([...buffers].map(([s, b]) => [s, bound(b)])), around = (box, f) => streets.filter((q) => meet(boxOf.get(q), box) && f(q)).map((q) => buffers.get(q));
 let road = union(...buffers.values()); road = and(offset(offset(road, 4), -4), view);   // заокруглені кути перехресть
 road = union(road.filter((p) => C.Clipper.Orientation(p) || Math.abs(C.Clipper.Area(p)) / S / S > 6));
 const mainRoad = union(...streets.filter((s) => s.kind !== 'service').map((s) => buffers.get(s)));
 
+lap('вулиці');
+// ---------- вода й мости ----------
+/** Водойма: контур і рівень води. Дрібне (фонтани, ставочки до 200 м²) лежить просто на вирівняній землі. */
+const bodies = shapes(union(...grab((t) => t.natural === 'water' && t.water !== 'fountain').map((o) => o.paths))).map((s) => ({ poly: s.map((r, i) => (i ? ring(r).reverse() : ring(r))) })).filter((b) => area(b.poly) > 200);
+/** Річки, які на карті лише лінія: смуга сталої ширини (припущення), рівень падає за течією */
+const lakes = union(...bodies.map((b) => b.poly));
+for (const w of ways.values()) if (w.tags.waterway === 'river' && !w.tags.tunnel && touches(w.pts) && !/^(Псел)$/.test(w.tags.name ?? '')) {
+  const wide = num0(w.tags.width) ?? (w.tags.name === 'Сумка' ? 9 : 4);
+  for (const s of shapes(minus(and(line(w.pts, wide), view), lakes, minus(road, union(...[...ways.values()].filter((q) => q.tags.bridge && q.tags.highway && touches(q.pts)).map((q) => line(q.pts, 30))))))) { const poly = s.map((r, i) => (i ? ring(r).reverse() : ring(r))); if (area(poly) > 60) bodies.push({ poly, stream: w.pts }); }
+}
+const wetAll = union(...bodies.map((b) => b.poly)), decks = [];
+{
+  const spans = [...ways.values()].filter((w) => (w.tags.bridge || w.tags.man_made === 'bridge') && touches(w.pts)).map((w) => ({ w, foot: !(w.tags.highway in ROAD), paths: w.tags.man_made === 'bridge' ? [ring(w.pts)] : line(w.pts, w.tags.highway in ROAD ? (streets.find((s) => s.id === w.id)?.width ?? 7) + 1 : num0(w.tags.width) ?? 3, C.EndType.etOpenButt) }));
+  for (const s of shapes(and(offset(offset(union(...spans.map((q) => q.paths)), 3), -3), view))) {
+    const poly = s.map((r, i) => (i ? ring(r).reverse() : ring(r))); if (area(and(poly, wetAll)) < 4) continue;
+    const own = spans.filter((q) => area(and(q.paths, poly)) > 1), main = own.filter((q) => q.w.tags.highway).sort((a, b) => a.foot - b.foot || b.w.pts.length - a.w.pts.length || 0)[0];
+    const same = own.filter((q) => q.w.tags.highway && q.foot === main.foot).flatMap((q) => q.w.pts), far = same.reduce((m, p) => same.reduce((n, q) => { const d = Math.hypot(p[0] - q[0], p[1] - q[1]); return d > n.d ? { d, p, q } : n; }, m), { d: 0 });
+    const d = [(far.q[0] - far.p[0]) / far.d, (far.q[1] - far.p[1]) / far.d], ts = s[0].map((p) => (p[0] - far.p[0]) * d[0] + (p[1] - far.p[1]) * d[1]), t0 = Math.min(...ts), t1 = Math.max(...ts);
+    decks.push({ poly, foot: main.foot, a: [far.p[0] + d[0] * t0, far.p[1] + d[1] * t0], b: [far.p[0] + d[0] * t1, far.p[1] + d[1] * t1], outline: s[0] });
+  }
+}
+const deckAll = union(...decks.map((d) => d.poly)), noDeck = (p) => (decks.length ? minus(p, deckAll) : p), dry = (p) => !inside(p, wetAll) && !inside(p, deckAll);
+lap('мости');
 // ---------- будинки ----------
 const LEVEL = 3.3, parts = grab((t) => t['building:part'] && t['building:part'] !== 'no'), blds = [];
 const num = (v) => (Number.isFinite(parseFloat(v)) ? parseFloat(v) : undefined);
 for (const b of grab((t) => t.building && t.building !== 'no' && t.building !== 'roof')) {
   if (area(and(b.paths, banned)) > 1) continue;
   const A = area(b.paths); if (A < 12) continue;
-  const own = parts.filter((p) => area(and(p.paths, b.paths)) > 0.9 * area(p.paths) && (num(p.tags['building:levels']) || num(p.tags.height)));
+  const bb = bound(b.paths), own = parts.filter((p) => meet((p.box ??= bound(p.paths)), bb) && area(and(p.paths, b.paths)) > 0.9 * area(p.paths) && (num(p.tags['building:levels']) || num(p.tags.height)));
   const covered = own.length ? area(union(...own.map((p) => p.paths))) / A : 0;
   for (const src of covered > 0.75 ? own : [b]) {
     const t = { ...src.tags }, lv = num(t['building:levels']), min = num(t.min_height) ?? (num(t['building:min_level']) ?? 0) * LEVEL;
     const h = num(t.height), a = area(src.paths);
-    const levels = lv ?? (h ? Math.max(1, Math.round((h - 1.5) / LEVEL)) : a < 90 ? 1 : 2);
-    const st = cfg.styles[b.id] ?? {};
+    const st = cfg.styles[b.id] ?? {}, levels = st.levels ?? lv ?? (h ? Math.max(1, Math.round((h - 1.5) / LEVEL)) : a < 90 ? 1 : 2);
     const roof = st.roof ?? (/^(hipped|gabled|flat|round|pyramidal)$/.test(t['roof:shape'] ?? b.tags['roof:shape'] ?? '') ? (t['roof:shape'] ?? b.tags['roof:shape']) : levels <= 2 && a < 700 ? 'gabled' : 'flat');
     for (const sh of shapes(src.paths)) blds.push({
       id: src.id === b.id ? b.id : `${b.id}/${src.id}`, pts: sh.map((r) => r.map((p) => p.map(r3))), area: r2(a), levels, base: r2(min),
-      wall: r2(Math.max(min + 2.6, h && !lv ? h - (roof === 'flat' ? 0.6 : 2) : levels * LEVEL + 0.9)), heightSource: h ? 'osm' : lv ? 'levels' : 'estimated',
+      landmark: cfg.landmarks[b.id] ?? null, dome: st.dome ?? false,
+      wall: r2(Math.max(min + 2.6, h && !lv && !st.levels ? h - (roof === 'flat' ? 0.6 : 2) : levels * LEVEL + 0.9)), heightSource: st.levels ? 'photo' : h ? 'osm' : lv ? 'levels' : 'estimated',
       roof, roofSource: st.roof ? 'photo' : t['roof:shape'] || b.tags['roof:shape'] ? 'osm' : 'estimated',
       use: /apartments|house|residential/.test(b.tags.building) ? 'home' : /retail|commercial/.test(b.tags.building) || b.tags.shop || b.tags.amenity === 'cafe' ? 'shop' : /office/.test(b.tags.building) ? 'office' : 'public',
       style: st.style ?? (levels >= 9 ? 'tower' : levels >= 4 ? 'soviet' : levels <= 1 ? 'kiosk' : 'classic'), color: st.color ?? null, styleSource: st.source ?? 'estimated',
@@ -134,32 +183,36 @@ for (const b of blds) {
   }
   b.roofMesh = { v, i: idx }; b.rise = r2(rise);
 }
+lap('будинки');
 const footprints = union(...blds.map((b) => b.pts.map((r, i) => (i ? ring(r).reverse() : ring(r)))));
 
 // ---------- земля: шари, що не перетинаються ----------
 const by = (f) => union(...grab(f).map((o) => o.paths));
 const alt = ways.get(cfg.altanka).pts, altC = [0, 1].map((k) => alt.slice(0, -1).reduce((a, p) => a + p[k], 0) / (alt.length - 1) + cfg.altankaShift[k]);   // центр купола, а не контуру зі сходами
-const water = minus(by((t) => (t.amenity === 'fountain' && t.name !== undefined) || t.natural === 'water' || (t.amenity === 'fountain' && t.drinking_water)), road);
+const water = minus(by((t) => (t.amenity === 'fountain' && t.name !== undefined) || t.natural === 'water' || (t.amenity === 'fountain' && t.drinking_water)), noDeck(road));
 const walkW = (t) => num(t.width) ?? (t.highway === 'pedestrian' ? 9 : t.highway === 'steps' ? 2.5 : t.surface === 'paving_stones' ? 3.2 : 2.2);
 const plazaL = [], walkL = [];
 for (const w of ways.values()) {
   const t = w.tags; if (!/^(footway|pedestrian|path|steps)$/.test(t.highway ?? '') || t.footway === 'crossing' || !touches(w.pts) || w.pts.length < 2 || t.indoor || t.tunnel) continue;
   const g = w.closed && t.area === 'yes' ? [ring(w.pts)] : line(w.pts, walkW(t)); (t.surface === 'paving_stones' || t.highway === 'pedestrian' || t.footway === 'sidewalk' ? plazaL : walkL).push(g);
 }
+const onDeck = minus(deckAll, road); for (const k of [onDeck]) walkL.push(k);
 const kerb = and(minus(offset(road, 0.2), road), view), noRoad = [...road, ...kerb], green0 = by((t) => t.landuse === 'grass' || t.leisure === 'park' || t.leisure === 'garden' || t.natural === 'wood' || t.natural === 'grassland' || t.natural === 'scrub');
 const beds = minus(by((t) => t.leisure === 'garden'), noRoad);
 // майданчик довкола Альтанки: на фото замощене коло з клумбами біля самого цоколя
 const circle = (c, r, n = 48) => ring(Array.from({ length: n }, (_, i) => [c[0] + r * Math.cos((i / n) * 2 * Math.PI), c[1] + r * Math.sin((i / n) * 2 * Math.PI)]));
 const pave = union(...plazaL, by((t) => t.highway === 'pedestrian'), [circle(altC, 13)]);
-let plaza = minus(pave, noRoad, water, beds);
+let plaza = minus(pave, noRoad, water, deckAll, beds);
 const side = minus(offset(mainRoad, 3.2), green0);
-plaza = and(union(plaza, minus(side, noRoad, water)), view);
-const walk = minus(and(union(...walkL, minus(offset(footprints, 1.4), green0)), view), noRoad, plaza, water, beds);
-const grass = minus(and(green0, view), noRoad, plaza, walk, water, beds);
-const rest = minus(view, noRoad, plaza, walk, grass, water, beds);
-const yard = and(rest, offset(union(footprints, mainRoad), 9)), wild = minus(rest, yard);
-const ground = { road, kerb, plaza, walk: union(walk, yard), grass: union(grass, wild), water, beds };
+plaza = minus(and(union(plaza, minus(side, noRoad, water)), view), deckAll);
+const small = blds.filter((b) => b.levels <= 2 && b.area < 260 && b.use !== 'shop'), bigPrints = union(...blds.filter((b) => !small.includes(b)).map((b) => b.pts.map((r, i) => (i ? ring(r).reverse() : ring(r)))));   // приватна садиба: довкола трава, а не асфальт
+const walk = minus(and(union(...walkL, minus(offset(bigPrints, 1.4), green0)), view), noRoad, plaza, minus(water, deckAll), beds);
+const grass = minus(and(green0, view), noRoad, plaza, walk, water, deckAll, beds);
+const rest = minus(view, noRoad, plaza, walk, grass, water, deckAll, beds);
+const yard = and(rest, offset(union(bigPrints, mainRoad), 7)), wild = minus(rest, yard);
+const ground = { road, kerb, plaza, walk: union(walk, yard), grass: union(grass, wild), water: minus(water, wetAll), beds };
 
+lap('земля');
 // ---------- розмітка ----------
 const crossings = [...nodes.values()].filter((n) => n.tags.highway === 'crossing' && inside(n.p, play));
 const marks = [], dirAt = (pts, i) => { const a = pts[Math.max(0, i - 1)], b = pts[Math.min(pts.length - 1, i + 1)], l = Math.hypot(b[0] - a[0], b[1] - a[1]); return [(b[0] - a[0]) / l, (b[1] - a[1]) / l]; };
@@ -168,7 +221,7 @@ for (const c of crossings) {
   const s = streets.find((q) => ways.get(q.id).refs.includes(c.id)); if (!s) continue;
   const d = dirAt(s.pts, ways.get(s.id).refs.indexOf(c.id)), n = [-d[1], d[0]], quad = (u0, u1, v0, v1) => ring([[u0, v0], [u1, v0], [u1, v1], [u0, v1]].map(([u, v]) => [c.p[0] + d[0] * u + n[0] * v, c.p[1] + d[1] * u + n[1] * v]));
   cross.push({ x: r2(c.p[0]), y: r2(c.p[1]), dir: d.map(r3), width: s.width, signals: c.tags.crossing === 'traffic_signals' });
-  for (let v = -s.width / 2 + 0.4; v < s.width / 2 - 0.4; v += 1) marks.push(...minus([quad(-2, 2, v, v + 0.5)], union(...streets.filter((q) => q !== s && q.name !== s.name).map((q) => buffers.get(q)))));
+  for (let v = -s.width / 2 + 0.4; v < s.width / 2 - 0.4; v += 1) marks.push(...minus([quad(-2, 2, v, v + 0.5)], union(...around(boxOf.get(s), (q) => q !== s && q.name !== s.name))));
 }
 const crossArea = cross.map((c) => circle([c.x, c.y], 3.4 + c.width * 0.18));
 const lateral = (pts, d) => pts.map((p, i) => { const a = pts[Math.max(0, i - 1)], b = pts[Math.min(pts.length - 1, i + 1)], [x, y] = [b[0] - a[0], b[1] - a[1]], l = Math.hypot(x, y); return [p[0] - (y / l) * d, p[1] + (x / l) * d]; });
@@ -176,7 +229,7 @@ const along = (pts, step, len, f) => { let s = 0, next = 0; for (let i = 1; i < 
 const at = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t], flat = C.EndType.etOpenButt;
 for (const s of streets) {
   if (s.kind === 'service' || s.kind.endsWith('link') || s.lanes < 2 || !touches(s.pts)) continue;
-  const lw = (s.width - 0.6) / s.lanes, others = [...union(...streets.filter((q) => q !== s && (q.name !== s.name || q.kind !== s.kind)).map((q) => buffers.get(q))), ...crossArea], solidAt = Math.ceil(s.lanes / 2), out = [];
+  const lw = (s.width - 0.6) / s.lanes, others = [...union(...around(boxOf.get(s), (q) => q !== s && (q.name !== s.name || q.kind !== s.kind))), ...crossArea], solidAt = Math.ceil(s.lanes / 2), out = [];
   for (let k = 1; k < s.lanes; k++) {
     const l = lateral(s.pts, -s.width / 2 + 0.3 + lw * k);
     if (k === solidAt && !s.oneway) out.push(...line(l, 0.13, flat)); else along(l, 9, 3, (a, b, t0, t1) => out.push(...line([at(a, b, t0), at(a, b, t1)], 0.13, flat)));
@@ -185,21 +238,25 @@ for (const s of streets) {
 }
 ground.marking = and(and(union(marks), road), box(cfg.play.map((v, i) => v + (i < 2 ? -120 : 120))));
 
+lap('розмітка');
 // ---------- дерева, ліхтарі, лавки ----------
 let seed = 5; const rnd = () => ((seed = (seed * 48271) % 2147483647) / 2147483647);
 const trees = [], nearRoad = offset(road, 1.6), nearBld = offset(footprints, 3), hard = offset(union(plaza, walk, water, beds), 0.6), altKeep = [circle(altC, 14)];
-const free = (p, d) => trees.every((t) => Math.hypot(t.x - p[0], t.y - p[1]) > d);
+const forest = new Map(), spot = (x, y) => `${Math.floor(x / 24)},${Math.floor(y / 24)}`;
+const free = (p, d) => { for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) for (const t of forest.get(spot(p[0] + i * 24, p[1] + j * 24)) ?? []) if (Math.hypot(t.x - p[0], t.y - p[1]) <= d) return false; return true; };
 const kindOf = (t) => (t.leaf_type === 'needleleaved' ? 'spruce' : t.leaf_type === 'broadleaved' ? 'broad' : rnd() < 0.2 ? 'spruce' : 'broad');
-const put = (p, kind, source) => trees.push({ x: r2(p[0]), y: r2(p[1]), kind, scale: r2(0.85 + rnd() * 0.4), turn: r2(rnd() * 6.28), source });
-for (const n of nodes.values()) if (n.tags.natural === 'tree' && inside(n.p, view) && !inside(n.p, road)) put(n.p, kindOf(n.tags), 'osm');
-for (const w of ways.values()) if (w.tags.natural === 'tree_row' && touches(w.pts)) along(w.pts, 6.5, 0, (a, b, t) => { const p = at(a, b, t); if (!inside(p, road)) put(p, kindOf(w.tags), 'osm-row'); });
+const put = (p, kind, source) => { const t = { x: r2(p[0]), y: r2(p[1]), kind, scale: r2(0.85 + rnd() * 0.4), turn: r2(rnd() * 6.28), source }, k = spot(t.x, t.y); trees.push(t); if (forest.has(k)) forest.get(k).push(t); else forest.set(k, [t]); };
+for (const n of nodes.values()) if (n.tags.natural === 'tree' && inside(n.p, view) && !inside(n.p, road) && dry(n.p)) put(n.p, kindOf(n.tags), 'osm');
+for (const w of ways.values()) if (w.tags.natural === 'tree_row' && touches(w.pts)) along(w.pts, 6.5, 0, (a, b, t) => { const p = at(a, b, t); if (inside(p, view) && !inside(p, road) && dry(p)) put(p, kindOf(w.tags), 'osm-row'); });
 const scatter = (paths, tags, step, source) => {   // карта знає ділянку з деревами, але не кожне дерево
   for (const sh of shapes(paths)) { const xs = sh[0].map((p) => p[0]), ys = sh[0].map((p) => p[1]), one = sh.map((r, i) => (i ? ring(r).reverse() : ring(r))), n = (area(one) / step / step) * 6;
-    for (let i = 0; i < n; i++) { const p = [Math.min(...xs) + rnd() * (Math.max(...xs) - Math.min(...xs)), Math.min(...ys) + rnd() * (Math.max(...ys) - Math.min(...ys))], far = !inside(p, play); if (inside(p, one) && !inside(p, nearRoad) && !inside(p, nearBld) && !inside(p, altKeep) && (far || !inside(p, hard)) && free(p, far ? step * 1.35 : step)) put(p, kindOf(tags), source); } }
+    for (let i = 0; i < n; i++) { const p = [Math.min(...xs) + rnd() * (Math.max(...xs) - Math.min(...xs)), Math.min(...ys) + rnd() * (Math.max(...ys) - Math.min(...ys))], far = !inside(p, play); if (inside(p, one) && dry(p) && !inside(p, nearRoad) && !inside(p, nearBld) && !inside(p, altKeep) && (far || !inside(p, hard)) && free(p, far ? step * 1.35 : step)) put(p, kindOf(tags), source); } }
 };
 for (const o of grab((t) => t.natural === 'wood')) scatter(o.paths, o.tags, 6, 'generated-in-wood');
 scatter(by((t) => t.leisure === 'park'), {}, 13, 'generated-in-park');
 scatter(and(wild, view), {}, 17, 'generated-in-yard');
+lap('дерева');
+const roadHalf = offset(road, 0.5), roadOne = offset(road, 1), roadPole = offset(road, 0.4);
 const lamps = [], lampFree = (p, d) => lamps.every((l) => Math.hypot(l.x - p[0], l.y - p[1]) > d);
 const lamp = (p, kind, dir, source) => lamps.push({ x: r2(p[0]), y: r2(p[1]), kind, dir: r3(dir), source });
 for (const n of nodes.values()) if (n.tags.highway === 'street_lamp' && inside(n.p, view) && !inside(n.p, road)) lamp(n.p, 'park', 0, 'osm');
@@ -209,10 +266,10 @@ for (const s of streets) {
   along(s.pts, s.width > 10 ? 16 : 26, 0, (a, b, t) => {
     const p = at(a, b, t), l = Math.hypot(b[0] - a[0], b[1] - a[1]), n = [-(b[1] - a[1]) / l, (b[0] - a[0]) / l], sd = k++ % 2 ? 1 : -1;
     const q = [p[0] + n[0] * sd * (s.width / 2 + 0.9), p[1] + n[1] * sd * (s.width / 2 + 0.9)];
-    if (inside(q, lampArea) && !inside(q, offset(road, 0.5)) && !inside(q, footprints) && lampFree(q, 20)) lamp(q, 'street', Math.atan2(-n[1] * sd, -n[0] * sd), 'generated');
+    if (inside(q, lampArea) && !inside(q, roadHalf) && !inside(q, footprints) && (dry(q) || inside(q, deckAll)) && lampFree(q, 20)) lamp(q, 'street', Math.atan2(-n[1] * sd, -n[0] * sd), 'generated');
   });
 }
-for (const w of ways.values()) if (w.tags.highway === 'footway' && w.tags.surface === 'paving_stones' && touches(w.pts)) along(lateral(w.pts, 2.1), 17, 0, (a, b, t) => { const p = at(a, b, t); if (inside(p, play) && inside(p, by.park ??= by((q) => q.leisure === 'park')) && !inside(p, offset(road, 1)) && !inside(p, plaza) && lampFree(p, 13) && Math.hypot(p[0] - altC[0], p[1] - altC[1]) > 9) lamp(p, 'park', 0, 'generated'); });
+for (const w of ways.values()) if (w.tags.highway === 'footway' && w.tags.surface === 'paving_stones' && touches(w.pts)) along(lateral(w.pts, 2.1), 17, 0, (a, b, t) => { const p = at(a, b, t); if (inside(p, play) && dry(p) && inside(p, by.park ??= by((q) => q.leisure === 'park')) && !inside(p, roadOne) && !inside(p, plaza) && lampFree(p, 13) && Math.hypot(p[0] - altC[0], p[1] - altC[1]) > 9) lamp(p, 'park', 0, 'generated'); });
 for (const s of [-1, 1]) for (const d of [-1, 1]) { const p = [altC[0] + s * 8.6, altC[1] + d * 8.6]; if (lampFree(p, 8)) lamp(p, 'park', 0, 'photo'); }
 // дерева не стоять у ліхтарях
 for (let i = trees.length - 1; i >= 0; i--) if (lamps.some((l) => Math.hypot(l.x - trees[i].x, l.y - trees[i].y) < 1.6)) trees.splice(i, 1);
@@ -222,7 +279,7 @@ const benches = [...nodes.values()].filter((n) => n.tags.amenity === 'bench' && 
 });
 const signals = [...nodes.values()].filter((n) => (n.tags.highway === 'traffic_signals' || n.tags.crossing === 'traffic_signals') && inside(n.p, play)).flatMap((n) => {
   const s = streets.find((q) => ways.get(q.id).refs.includes(n.id)); if (!s) return []; const d = dirAt(s.pts, ways.get(s.id).refs.indexOf(n.id));
-  return [1, -1].map((k) => { let r = s.width / 2 + 0.7, p; do { p = [n.p[0] + d[1] * k * r, n.p[1] - d[0] * k * r]; r += 0.5; } while (inside(p, offset(road, 0.4)) && r < 25); return { x: r2(p[0]), y: r2(p[1]), dir: r3(Math.atan2(-d[1] * k, -d[0] * k)) }; }).filter((q) => !inside([q.x, q.y], road));
+  return [1, -1].map((k) => { let r = s.width / 2 + 0.7, p; do { p = [n.p[0] + d[1] * k * r, n.p[1] - d[0] * k * r]; r += 0.5; } while (inside(p, roadPole) && r < 25); return { x: r2(p[0]), y: r2(p[1]), dir: r3(Math.atan2(-d[1] * k, -d[0] * k)) }; }).filter((q) => !inside([q.x, q.y], road));
 }).filter((s, i, a) => a.findIndex((q) => Math.hypot(q.x - s.x, q.y - s.y) < 4) === i);
 // де вулиця виходить за межі етапу, стоїть загородження
 const barriers = [], [px0, py0, px1, py1] = cfg.play;
@@ -230,18 +287,73 @@ for (const s of streets) for (let i = 1; i < s.pts.length; i++) { const [a, b] =
 const bollards = [];
 for (const [id, dist, wid] of cfg.bollards) { let left = dist; const w = ways.get(id).pts; for (let i = 1; i < w.length; i++) { const l = Math.hypot(w[i][0] - w[i - 1][0], w[i][1] - w[i - 1][1]); if (left > l) { left -= l; continue; } const p = at(w[i - 1], w[i], left / l), n = [-(w[i][1] - w[i - 1][1]) / l, (w[i][0] - w[i - 1][0]) / l]; for (let v = -wid / 2; v <= wid / 2; v += 1.6) { const q = [p[0] + n[0] * v, p[1] + n[1] * v]; if (!inside(q, footprints) && !inside(q, road)) bollards.push(q.map(r2)); } break; } }
 
+for (const w of ways.values()) if (w.tags.highway === 'pedestrian' && w.tags.area !== 'yes' && touches(w.pts)) w.refs.forEach((r, i) => {   // де пішохідна вулиця виходить на проїзну, стоять стовпчики
+  const s = streets.find((q) => ways.get(q.id).refs.includes(r)); if (!s || !nodes.has(r) || !inside(nodes.get(r).p, play)) return;
+  for (const k of [-1, 1]) { if (!w.pts[i + k]) continue; const a = w.pts[i], b = w.pts[i + k], l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, u = [(b[0] - a[0]) / l, (b[1] - a[1]) / l], p = [a[0] + u[0] * (s.width / 2 + 2.5), a[1] + u[1] * (s.width / 2 + 2.5)]; for (let v = -6; v <= 6; v += 1.6) { const q = [p[0] - u[1] * v, p[1] + u[0] * v]; if (!inside(q, footprints) && !inside(q, roadHalf) && dry(q) && bollards.every((o) => Math.hypot(o[0] - q[0], o[1] - q[1]) > 1.2)) bollards.push(q.map(r2)); } }
+});
+lap('ліхтарі');
 // ---------- квартали: суша між вулицями ----------
 const blocks = shapes(minus(view, union(...streets.filter((s) => s.kind !== 'service').map((s) => buffers.get(s))))).filter((s) => area([ring(s[0])]) > 30).map((s, i) => ({ id: i, outline: s[0].map((p) => p.map(r2)), poly: s.map((r, k) => (k ? ring(r).reverse() : ring(r))) }));
 const mid = (r) => [0, 1].map((k) => r.reduce((a, p) => a + p[k], 0) / r.length);
 for (const b of blds) { const m = mid(b.pts[0]); b.block = (blocks.find((q) => inside(m, q.poly)) ?? blocks.find((q) => b.pts[0].some((p) => inside(p, q.poly))))?.id ?? -1; }
 
+lap('квартали');
 const altParts = parts.concat(grab((t) => t['building:part'])).filter((p, i, a) => a.findIndex((q) => q.id === p.id) === i).filter((p) => Math.hypot(...mid(shapes(p.paths)[0][0]).map((v, k) => v - altC[k])) < 9)
   .map((p) => ({ id: p.id, h: num(p.tags.height), base: num(p.tags.min_height) ?? 0, pts: shapes(p.paths)[0][0].map((q) => q.map(r3)), roof: p.tags['roof:shape'] ?? null }));
+// ---------- береги, причілки мостів, клітинки біля води ----------
+const segDist = (p, rings) => { let m = 1e9; for (const r of rings) for (let i = 0; i < r.length; i++) { const a = r[i], b = r[(i + 1) % r.length], ex = b[0] - a[0], ey = b[1] - a[1], t = Math.max(0, Math.min(1, ((p[0] - a[0]) * ex + (p[1] - a[1]) * ey) / (ex * ex + ey * ey || 1))); m = Math.min(m, Math.hypot(a[0] + ex * t - p[0], a[1] + ey * t - p[1])); } return m; };
+const ease = (t) => { t = Math.max(0, Math.min(1, t)); return t * t * (3 - 2 * t); }, bank = [];
+const keep10 = offset(union(noDeck(road), footprints), 7), keep18 = offset(keep10, 8);
+const shape = (T) => {
+  const P = (k) => [T.x0 + (k % T.w) * CELL, T.y0 + Math.floor(k / T.w) * CELL], nat = T.z.slice(), zAt = (p) => { const i = Math.round((p[0] - T.x0) / CELL), j = Math.round((p[1] - T.y0) / CELL); return nat[j * T.w + i]; };
+  // рівень річки-лінії: на 1.8 м нижче землі, ніколи не росте за течією, у водоймах дорівнює їхньому рівню
+  const profile = (pts) => {
+    const q = []; for (let i = 1; i < pts.length; i++) { const [a, b] = [pts[i - 1], pts[i]], n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 8)); for (let k = 0; k < n; k++) q.push(at(a, b, k / n)); }
+    const p = q.filter((c) => c[0] > cfg.view[0] - 20 && c[0] < cfg.view[2] + 20 && c[1] > cfg.view[1] - 20 && c[1] < cfg.view[3] + 20), pool = (c) => bodies.find((b) => !b.stream && inside(c, b.poly))?.level, h = p.map((c) => pool(c) ?? Math.max(zAt(c) - 1.8, cfg.water.psel));
+    for (let i = 1; i < h.length; i++) h[i] = Math.min(h[i], h[i - 1]); for (let i = h.length - 2; i >= 0; i--) h[i] = Math.max(h[i], h[i + 1]);
+    return (c) => { let m = 1e9, v = 0; p.forEach((e, i) => { const d = (e[0] - c[0]) ** 2 + (e[1] - c[1]) ** 2; if (d < m) { m = d; v = h[i]; } }); return v; };
+  };
+  for (const b of bodies.sort((x, y) => !!x.stream - !!y.stream)) {
+    b.rings = b.poly.map((r) => r.map(down)); const bb = bound(b.poly).map((v) => v / S), inn = nat.filter((_, k) => { const p = P(k); return p[0] > bb[0] && p[0] < bb[2] && p[1] > bb[1] && p[1] < bb[3] && inside(p, b.poly); }).sort((x, y) => x - y);
+    const A = area(b.poly), med = inn[inn.length >> 1] ?? zAt(b.rings[0][0]), low = inn[Math.floor(inn.length * 0.1)] ?? med;
+    if (b.stream) b.at = profile(b.stream); else b.level = r2(A > 1500 && med < -13 ? cfg.water.psel : A > 6000 ? cfg.water.sumka : low - 0.3);
+    b.at ??= () => b.level; const [wide, soft] = b.stream ? [6, 14] : [CELL * 1.45, 22];
+    T.z.forEach((_, k) => {
+      const p = P(k); if (p[0] < bb[0] - 40 || p[0] > bb[2] + 40 || p[1] < bb[1] - 40 || p[1] > bb[3] + 40) return;
+      const wet = inside(p, b.poly), d = wet ? 0 : segDist(p, b.rings); if (d > 40) return;
+      let t = ease((d - wide) / soft), lv = b.at(p) + 0.3; if (!wet && inside(p, keep18)) t = Math.max(t, inside(p, keep10) ? 1 : 0.5);
+      T.z[k] = Math.max(lv, Math.min(T.z[k], lv + (nat[k] - lv) * t));
+    });
+  }
+  const fine = (p) => { const u = (p[0] - T.x0) / CELL, v = (p[1] - T.y0) / CELL, i = Math.floor(u), j = Math.floor(v), f = u - i, g = v - j, q = (a, b) => nat[(j + b) * T.w + i + a]; return (q(0, 0) * (1 - f) + q(1, 0) * f) * (1 - g) + (q(0, 1) * (1 - f) + q(1, 1) * f) * g; };
+  for (const d of decks) {
+    const L = Math.hypot(d.b[0] - d.a[0], d.b[1] - d.a[1]), u = [(d.b[0] - d.a[0]) / L, (d.b[1] - d.a[1]) / L], lvl = Math.max(...bodies.filter((b) => area(and(b.poly, d.poly)) > 1).map((b) => b.at(d.a)));
+    const end = (e, k) => r3(Math.max(fine(e), L > 60 && !d.foot ? fine([e[0] + u[0] * 45 * k, e[1] + u[1] * 45 * k]) : -99, lvl + 1.5));   // насип біля довгого моста супутник згладив до річки
+    d.ha = end(d.a, -1); d.hb = end(d.b, 1);
+    for (const [e, h] of [[d.a, d.ha], [d.b, d.hb]]) { const vs = d.outline.filter((p) => Math.abs((p[0] - e[0]) * u[0] + (p[1] - e[1]) * u[1]) < Math.max(6, L * 0.2)).map((p) => -(p[0] - e[0]) * u[1] + (p[1] - e[1]) * u[0]), v0 = Math.min(...vs), v1 = Math.max(...vs), s0 = [e[0] - u[1] * v0, e[1] + u[0] * v0], s1 = [e[0] - u[1] * v1, e[1] + u[0] * v1]; T.z.forEach((z, k) => { const p = P(k), q = segDist(p, [[s0, s1]]); if (q < 34) T.z[k] = h + (z - h) * ease((q - CELL * 1.45) / 20); }); }
+  }
+  // клітинки, де земля стрибає (берег, міст): фізика бере там точні трикутники, а не сітку
+  const cells = new Set(), mark = (r) => { const l = lineOnGrid(r); l.forEach((a, i) => { const b = l[(i + 1) % l.length], c = [Math.floor(((a[0] + b[0]) / 2 - T.x0) / CELL), Math.floor(((a[1] + b[1]) / 2 - T.y0) / CELL)]; cells.add(c[1] * (T.w - 1) + c[0]); }); };
+  for (const b of bodies) b.rings.forEach(mark); for (const d of decks) mark(d.outline);
+  for (let j = 0; j < T.h - 1; j++) for (let i = 0; i < T.w - 1; i++) { const p = [T.x0 + (i + 0.5) * CELL, T.y0 + (j + 0.5) * CELL]; if (!dry(p)) cells.add(j * (T.w - 1) + i); }
+  T.special = [...cells];
+};
+const flatMesh = (poly) => { const v = [], idx = []; for (const sh of shapes(poly)) { const f = [], holes = [], base = v.length / 2; sh.forEach((r, i) => { if (i) holes.push(f.length / 2); f.push(...r.flat()); }); v.push(...f.map(r3)); for (const q of earcut(f, holes)) idx.push(base + q); } return { v, i: idx }; };
+const terrain = terrainFor(cfg.view, altC, [...shapes(minus(water, wetAll)).filter(([o]) => Math.abs(area([ring(o)])) > 3).map((o) => [o, CELL * 1.45]), [[circle(altC, 13).map(down)], CELL * 1.45]], shape);
+lap('рельєф');
+const layers = Object.fromEntries(Object.entries(ground).map(([k, p]) => [k, onGrid(noDeck(p))]));
+lap('трикутники');
 const out = {
   attribution: '© учасники OpenStreetMap, ODbL', title: cfg.title, origin: cfg.origin, play: cfg.play, view: cfg.view,
   streets: streets.map((s) => ({ ...s, width: r2(s.width), pts: s.pts.map((p) => p.map(r2)) })), blocks: blocks.map(({ id, outline }) => ({ id, outline })), buildings: blds,
-  ground: Object.fromEntries(Object.entries(ground).map(([k, p]) => [k, onGrid(p)])), roadEdge: shapes(road).flatMap((s) => s.map((r) => lineOnGrid(r).map((p) => p.map(r3)))),
-  terrain: terrainFor(cfg.view, altC, [...shapes(water).filter(([o]) => Math.abs(area([ring(o)])) > 3).map((o) => [o, CELL * 1.45]), [[circle(altC, 13).map(down)], CELL * 1.45]]), terrainSource: TR.attribution,
+  tile: cfg.tile, ground: layers, roadEdge: shapes(road).flatMap((s) => s.map((r) => lineOnGrid(r).map((p) => p.map(r3)))),
+  water: bodies.map((b) => {   // берег: лише там, де за контуром суша
+    const mesh = b.stream ? onGrid(b.poly) : flatMesh(b.poly), z = [], shore = []; for (let i = 0; i < mesh.v.length; i += 2) z.push(r3(b.at([mesh.v[i], mesh.v[i + 1]])));
+    for (const r of b.rings) { const l = lineOnGrid(r); l.forEach((p, i) => { const q = l[(i + 1) % l.length], d = Math.hypot(q[0] - p[0], q[1] - p[1]); if (d < 0.01) return; const m = [(p[0] + q[0]) / 2 + ((q[1] - p[1]) / d) * 0.3, (p[1] + q[1]) / 2 - ((q[0] - p[0]) / d) * 0.3]; if (!inside(m, wetAll) && inside(m, view)) shore.push([...p, ...q, b.at(p), b.at(q)].map(r3)); }); }
+    return { stream: !!b.stream, rings: b.rings.map((r) => r.map((p) => p.map(r2))), mesh: { ...mesh, z }, shore };
+  }),
+  decks: decks.map((d) => ({ a: d.a.map(r3), b: d.b.map(r3), ha: d.ha, hb: d.hb, foot: d.foot, outline: d.outline.map((p) => p.map(r3)), under: onGrid(minus(d.poly, wetAll)), ground: Object.fromEntries(Object.entries(ground).filter(([k]) => /road|kerb|walk|marking/.test(k)).map(([k, p]) => [k, flatMesh(and(p, d.poly))])) })),
+  terrain, terrainSource: TR.attribution,
   altanka: { center: altC.map(r3), parts: altParts }, trees, lamps, benches, signals, crossings: cross, barriers, bollards,
 };
 writeFileSync(new URL(`data/${areaName}.json`, root), JSON.stringify(out));
@@ -249,3 +361,12 @@ const cnt = (a, k) => a.reduce((o, x) => ((o[x[k]] = (o[x[k]] ?? 0) + 1), o), {}
 console.log('вулиць', streets.length, 'кварталів', blocks.length, 'будинків', blds.length, cnt(blds, 'heightSource'), cnt(blds, 'styleSource'));
 console.log('дерев', trees.length, cnt(trees, 'source'), cnt(trees, 'kind'), 'ліхтарів', lamps.length, cnt(lamps, 'source'), 'лавок', benches.length, 'світлофорів', signals.length, 'переходів', cross.length, 'загороджень', barriers.length, 'стовпчиків', bollards.length);
 console.log('земля, м²', Object.fromEntries(Object.entries(ground).map(([k, p]) => [k, Math.round(area(p))])), 'трикутників', Object.values(out.ground).reduce((a, g) => a + g.i.length / 3, 0), 'разом', Math.round(area(view)));
+console.log('водойм', bodies.map((b) => `${Math.round(area(b.poly))} м² на ${b.level ?? 'схилі ' + r2(b.at(b.stream[0])) + '..' + r2(b.at(b.stream.at(-1)))}`).join(', ')); console.log('мостів', decks.map((d) => `${d.foot ? 'піший' : 'проїзний'} ${Math.round(Math.hypot(d.b[0] - d.a[0], d.b[1] - d.a[1]))} м (${d.a.map(Math.round)}) ${d.ha} -> ${d.hb}`).join('; '), 'особливих клітинок', terrain.special.length);
+// ---------- растр покриттів, 0.5 м: колір далекої землі ----------
+{
+  const Q = 2, N = 4096, [ox, oy] = cfg.view, mask = new Uint8Array(N * N);
+  const tri = (a, b, c, k) => { const y0 = Math.max(0, Math.ceil((Math.min(a[1], b[1], c[1]) - oy) * Q - 0.5)), y1 = Math.min(N - 1, Math.floor((Math.max(a[1], b[1], c[1]) - oy) * Q - 0.5)); for (let j = y0; j <= y1; j++) { const y = oy + (j + 0.5) / Q; let lo = 1e9, hi = -1e9; for (const [p, q] of [[a, b], [b, c], [c, a]]) if (p[1] > y !== q[1] > y) { const x = p[0] + ((y - p[1]) / (q[1] - p[1])) * (q[0] - p[0]); lo = Math.min(lo, x); hi = Math.max(hi, x); } for (let i = Math.max(0, Math.ceil((lo - ox) * Q - 0.5)); i <= Math.min(N - 1, Math.floor((hi - ox) * Q - 0.5)); i++) mask[j * N + i] = k; } };
+  const fill = (g, k) => { for (let t = 0; t < g.i.length; t += 3) tri(...[0, 1, 2].map((n) => [g.v[g.i[t + n] * 2], g.v[g.i[t + n] * 2 + 1]]), k); };
+  ['grass', 'walk', 'plaza', 'beds', 'water', 'kerb', 'road', 'marking'].forEach((n, k) => { fill(out.ground[n], k + 1); for (const d of out.decks) if (d.ground[n]) fill(d.ground[n], k + 1); }); for (const b of out.water) fill(b.mesh, 5);
+  mkdirSync(new URL('build/', root), { recursive: true }); writeFileSync(new URL('build/kinds.bin', root), mask);
+}

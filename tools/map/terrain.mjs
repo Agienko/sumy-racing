@@ -8,7 +8,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { openDem } from './dem.mjs';
 import { readOsm } from './osm.mjs';
 
-const root = new URL('../../', import.meta.url), cfg = JSON.parse(readFileSync(new URL('areas.json', import.meta.url), 'utf8')).pokrovska;
+const root = new URL('../../', import.meta.url), cfg = JSON.parse(readFileSync(new URL('areas.json', import.meta.url), 'utf8')).center;
 const { ways, rels, nodes, kx, ky, bounds } = readOsm(root, cfg.origin), dem = openDem(new URL('input/elevation/N50_E034.tif', root));
 
 // ---------- що стоїть на землі: растр 6 м ----------

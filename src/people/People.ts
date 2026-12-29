@@ -58,7 +58,7 @@ export class People {
   /** Хто на переході або ось-ось ступить: положення впоперек дороги та куди йде */
   private readonly using: { u: number; dir: number }[][];
   private readonly zebras = new Map<number, { s: number; stop: boolean; cross: number; u: number }[]>();
-  private readonly cum: number[] = [];
+  private nearby: { x: number; z: number; edges: number[]; cum: number[] } | null = null;
   /** Гравець уздовж справжнього руху: ширший, коли летить боком */
   private readonly aim: Box = { x: 0, z: 0, ux: 1, uz: 0, hl: 2, hw: 1, v: 0 };
   private nextId = 1; private spawnTime = 0; private tick = 0;
@@ -69,7 +69,6 @@ export class People {
     this.using = data.crossings.map(() => []);
     data.crossings.forEach((c, cross) => { for (const [path, s] of c.paths) { const p = traffic.net.at(path, s, { x: 0, z: 0, ux: 0, uz: 0 }), z = { s, stop: false, cross, u: (p.x - c.x) * c.nx + (p.z - c.z) * c.nz }, l = this.zebras.get(path); if (l) l.push(z); else this.zebras.set(path, [z]); } });
     traffic.zebras = this.zebras;
-    let sum = 0; for (let i = 0; i < data.edges.length; i++) this.cum.push((sum += data.edges[i].cross === undefined ? this.paths.len[i] : 0));
   }
 
   fill(me: Threat): void { for (let i = 0; i < P.count * 12 && this.list.length < P.count; i++) this.spawn(me, true); }
@@ -229,9 +228,20 @@ export class People {
   }
 
   // ---------- поява ----------
+  /** Доріжки, що заходять у коло появи довкола гравця */
+  private around(me: Threat): { x: number; z: number; edges: number[]; cum: number[] } {
+    const n = this.nearby;
+    if (n && Math.hypot(me.x - n.x, me.z - n.z) < 25) return n;
+    const edges: number[] = [], cum: number[] = []; let sum = 0;
+    this.paths.edges.forEach((e, i) => { if (e.cross !== undefined || !this.paths.near(i, me.x, me.z, P.far)) return; edges.push(i); cum.push((sum += this.paths.len[i])); });
+    return (this.nearby = { x: me.x, z: me.z, edges, cum });
+  }
+
   private spawn(me: Threat, start: boolean): void {
     for (let tries = 0; tries < 10; tries++) {
-      const r = this.random() * this.cum[this.cum.length - 1]; let lo = 0, hi = this.cum.length - 1; while (lo < hi) { const m = (lo + hi) >> 1; if (this.cum[m] < r) lo = m + 1; else hi = m; }
+      const near = this.around(me), cum = near.cum; if (!cum.length) return;
+      const r = this.random() * cum[cum.length - 1]; let k = 0, hi = cum.length - 1; while (k < hi) { const m = (k + hi) >> 1; if (cum[m] < r) k = m + 1; else hi = m; }
+      const lo = near.edges[k];
       const dir = this.random() < 0.5 ? 1 : -1, s = this.random() * this.paths.len[lo], e = this.paths.edges[lo], side = 0.15 + this.random() * 0.8, q = this.paths.point(lo, dir, s, -side * (dir > 0 ? e.r : e.l)), d = Math.hypot(q.x - me.x, q.z - me.z);
       if (d > P.far - 8 || d < (start ? 5 : P.near) || this.list.some((o) => Math.hypot(o.x - q.x, o.z - q.z) < 1.2)) continue;
       if (!start && d < P.inView && this.place.seen(q.x, q.z)) continue;

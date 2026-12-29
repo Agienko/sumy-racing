@@ -1,5 +1,7 @@
-import type { Level } from './core/types.ts';
-import { Game } from './game/Game.ts';
+import { fetchPacked } from './core/packed.ts';
+import type { Level, TileData } from './core/types.ts';
+import { Game, START } from './game/Game.ts';
+import { Tiles } from './game/Tiles.ts';
 import { PhysicsWorld } from './physics/PhysicsWorld.ts';
 import type { PeopleData } from './people/Paths.ts';
 import type { TrafficData } from './traffic/Network.ts';
@@ -8,12 +10,15 @@ import { PixiRenderer } from './render/pixi/PixiRenderer.ts';
 /** Без await на верхньому рівні: через нього зібрана версія @pixi/3d зависає (pixijs/3d#26) */
 async function start(): Promise<void> {
   const backend = new URLSearchParams(location.search).get('renderer');
-  const json = async (name: string): Promise<unknown> => (await fetch(`${import.meta.env.BASE_URL}city/${name}.json`)).json();
+  const json = async (name: string): Promise<unknown> => (await fetchPacked(`${import.meta.env.BASE_URL}city/${name}.json`)).json();
   const [level, traffic, people] = (await Promise.all([json('level'), json('traffic'), json('people')])) as [Level, TrafficData, PeopleData];
+  const tile = (key: string) => json(`t${key}`) as Promise<TileData>;
   Object.assign(level, { signals: traffic.heads, signs: traffic.signs, barriers: traffic.barriers });
   const [physics, renderer] = await Promise.all([PhysicsWorld.create(level), PixiRenderer.create(backend === 'webgl' || backend === 'webgpu' ? backend : null)]);
-  await renderer.load(level, (p) => physics.seesSun(p, level.toSun));
-  const game = new Game(level, traffic, people, physics, renderer);
+  await renderer.load(level);
+  const tiles = new Tiles(level, physics, renderer, tile);
+  await tiles.start(START.x, START.z);
+  const game = new Game(level, traffic, people, physics, renderer, tiles);
   Object.assign(window, { __game: game, __renderer: renderer });
   document.getElementById('status')!.textContent = '';
   let last = performance.now();

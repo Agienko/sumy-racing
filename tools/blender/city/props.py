@@ -9,6 +9,7 @@ def unit(a): l = math.sqrt(sum(x * x for x in a)) or 1; return tuple(x / l for x
 
 def lathe(g, c, prof, n, col, L=None, caps=True, rot=0., sharp=False):
     """Тіло обертання: prof = [(радіус, z)] знизу вгору; rot у радіанах"""
+    if hasattr(L, '__self__'): L = L.__self__.near((c[0], c[1], c[2] + (prof[0][1] + prof[-1][1]) / 2))   # світло пам'ятки: уся деталь з однієї стіни
     for (r0, z0), (r1, z1) in zip(prof, prof[1:]):
         dz, dr = z1 - z0, r1 - r0; l = math.hypot(dz, dr) or 1
         for i in range(n):
@@ -22,6 +23,7 @@ def lathe(g, c, prof, n, col, L=None, caps=True, rot=0., sharp=False):
 
 def box(g, c, h, col, rz=0., L=None):
     """Коробка: центр, половини розмірів, поворот навколо z"""
+    if hasattr(L, '__self__'): L = L.__self__.near(c)
     s, k = math.sin(rz), math.cos(rz); P = lambda x, y, z: (c[0] + x * k - y * s, c[1] + x * s + y * k, c[2] + z); x, y, z = h
     for q in ([(-x, -y, -z), (x, -y, -z), (x, -y, z), (-x, -y, z)], [(x, y, -z), (-x, y, -z), (-x, y, z), (x, y, z)], [(-x, y, -z), (-x, -y, -z), (-x, -y, z), (-x, y, z)], [(x, -y, -z), (x, y, -z), (x, y, z), (x, -y, z)], [(-x, -y, z), (x, -y, z), (x, y, z), (-x, y, z)], [(-x, y, -z), (x, y, -z), (x, -y, -z), (-x, -y, -z)]):
         p = [P(*v) for v in q]; w, hh = math.dist(p[0], p[1]), math.dist(p[1], p[2]); g.poly(p, [(0, 0), (w / 4, 0), (w / 4, hh / 4), (0, hh / 4)], [L(v) for v in p] if L else None, col)
