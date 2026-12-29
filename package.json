@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vite --port 5180 --strictPort",
     "build": "tsc --noEmit && vite build",
-    "test": "node --experimental-strip-types --no-warnings tests/physics.ts && node --experimental-strip-types --no-warnings tests/traffic.ts",
+    "test": "node --experimental-strip-types --no-warnings tests/physics.ts && node --experimental-strip-types --no-warnings tests/traffic.ts && node --experimental-strip-types --no-warnings tests/people.ts",
     "typecheck": "tsc --noEmit",
     "preview": "vite preview --port 5181 --strictPort"
   },

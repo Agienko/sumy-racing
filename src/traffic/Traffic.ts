@@ -41,6 +41,10 @@ export class Traffic {
   readonly net: Network;
   readonly signals: Signals;
   time = 0;
+  /** Люди на проїзній частині: для водіїв це перешкоди */
+  people: readonly Box[] = [];
+  /** Переходи на шляху: де саме та чи треба там когось пропустити. Заповнює People. */
+  zebras: ReadonlyMap<number, readonly { s: number; stop: boolean }[]> = new Map();
   private readonly terrain: Terrain;
   private readonly random: () => number;
   private readonly lanes: number[]; private readonly weights: number[]; private readonly weight: number;
@@ -130,6 +134,9 @@ export class Traffic {
         const light = this.signals.state[p.sig], d = base + p.stop! - c.hl;
         if (d > -0.8 && light !== 2 && (light !== 3 || d > (c.v * c.v) / (2 * 3.2))) { keep(d + 0.3, 0, 0.6); c.held = d < 4 && c.v < 1; if (d < 25) c.held = true; break; }
       }
+      let yields = false;
+      for (const z of this.zebras.get(id) ?? []) { const d = base + z.s - 3.2 - c.hl; if (z.stop && d > -0.8 && d > (c.v * c.v) / (2 * 4.5) - 0.5) { keep(d + 0.3, 0, 0.6); yields = true; } }
+      if (yields) break;
       base += net.len[id]; id = c.plan[k];
       if (id === undefined) break;
     }
@@ -141,6 +148,7 @@ export class Traffic {
     const near: Box[] = [], ahead = { ...player, x: player.x + player.ux * player.v * 0.7, z: player.z + player.uz * player.v * 0.7 };
     const test = (b: Box, from: Box = b) => { const dx = b.x - c.x, dz = b.z - c.z; if (from !== c && dx * dx + dz * dz < (reach + 9) ** 2 && dx * c.ux + dz * c.uz > -3) near.push(b); };
     for (const o of this.cars) test(o);
+    for (const o of this.people) test(o);
     test(player); if (Math.abs(player.v) > 2) test(ahead, player);
     if (!near.length) return null;
     const p = this.a;

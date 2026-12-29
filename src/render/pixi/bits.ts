@@ -163,3 +163,77 @@ export const trafficBit: ShaderBit = {
   gpu: { fragment: { material: trafficCode('input.vUV', 'vec3<f32>', 'let').replace('(zone == 6 ? instance.lamps.y : instance.lamps.z)', 'select(instance.lamps.z, instance.lamps.y, zone == 6)') } },
   gl: { fragment: { material: trafficCode('vUV', 'vec3', 'int') } },
 };
+
+/**
+ * Перехожі: кісток немає, суглоби згинає вершинний шейдер. UV.x = зона кольору, UV.y = частина тіла (порядок у tools/blender/people.py).
+ * instance.anim = фаза кроку, розмах, стрибок, присідання. instance.top і bottom = кольори; top.w: рюкзак; bottom.w: волосся.
+ * Кут > 0 несе звислу кінцівку вперед (+z).
+ */
+const poseCode = (gpu: boolean) => {
+  const f = gpu ? 'let' : 'float', int = gpu ? 'let' : 'int', cast = gpu ? 'i32' : 'int', v3 = gpu ? 'vec3<f32>' : 'vec3', vec = gpu ? 'var' : 'vec3', pick = (c: string, a: string, b: string) => (gpu ? `select(${b}, ${a}, ${c})` : `(${c} ? ${a} : ${b})`);
+  // поворот навколо осі x у суглобі на висоті y, зсув z
+  const bend = (angle: string, y: string) => `{ ${f} c = cos(${angle}); ${f} s = sin(${angle}); ${f} h = p.y - ${y}; p = ${v3}(p.x, ${y} + h * c + p.z * s, p.z * c - h * s); n = ${v3}(n.x, n.y * c + n.z * s, n.z * c - n.y * s); }`;
+  return `{
+    ${int} part = ${cast}(uv.y * 8.0);
+    ${vec} p = position.xyz; ${vec} n = normal;
+    ${f} amp = instance.anim.y; ${f} leap = instance.anim.z; ${f} crouch = instance.anim.w;
+    ${f} left = ${pick('part == 1 || part == 3', '1.0', '-1.0')};
+    ${f} ph = instance.anim.x + ${pick('left > 0.0', '0.0', '3.14159265')};
+    ${f} hipSwing = 0.42 * amp * sin(ph); ${f} fold = crouch * 0.85;
+    ${f} low = 0.92 * (1.0 - cos(0.42 * amp * sin(instance.anim.x))) + 0.83 * (1.0 - cos(fold));
+    if (part == 1 || part == 2) {
+      ${f} knee = (0.06 * amp + 0.95 * amp * max(0.0, cos(ph + 0.3))) * (1.0 - leap) + 2.0 * fold + leap * ${pick('left > 0.0', '0.35', '1.05')};
+      ${f} k = -knee * (1.0 - smoothstep(0.42, 0.55, p.y));
+      ${f} foot = (knee * 0.45 - fold * 0.9 - hipSwing * 0.55) * (1.0 - smoothstep(0.07, 0.12, p.y));
+      ${bend('foot', '0.09')}
+      ${bend('k', '0.49')}
+      ${f} h = (hipSwing * (1.0 - leap) + fold + leap * ${pick('left > 0.0', '0.75', '-0.35')}) * (1.0 - smoothstep(0.80, 0.98, p.y));
+      ${bend('h', '0.92')}
+    } else if (part == 5) {   // спідниця йде за стегнами й розширюється на кроці
+      ${f} k = 1.0 - smoothstep(0.70, 0.98, p.y); ${f} side = clamp(p.x * 4.0, -1.0, 1.0);
+      ${f} h = (0.30 * amp * sin(instance.anim.x) * side * (1.0 - leap) + fold * 0.8 + leap * 0.35 * side) * k;
+      ${bend('h', '0.92')}
+      p.z *= 1.0 + k * (0.16 * amp * abs(sin(instance.anim.x)) + 0.3 * leap);
+    } else {
+      if (part == 6 && instance.top.w < 0.5) { p = ${v3}(0.0, 1.2, 0.0); }
+      if (part == 3 || part == 4) {
+        ${f} e = (0.18 + 0.3 * amp * max(0.0, -sin(ph)) + 0.5 * leap + 0.8 * crouch) * (1.0 - smoothstep(1.07, 1.19, p.y));
+        ${bend('e', '1.13')}
+        ${f} a = (0.02 - 0.40 * amp * sin(ph)) * (1.0 - leap) + crouch * 0.5 + leap * 0.5; ${f} w = 1.0 - smoothstep(1.36, 1.44, p.y) * 0.75; ${f} aw = a * w;
+        ${bend('aw', '1.40')}
+        ${f} up = left * leap * 1.35 * w; ${f} c = cos(up); ${f} s = sin(up); ${f} x = p.x - left * 0.18; ${f} y = p.y - 1.40;   // руки в боки
+        p = ${v3}(left * 0.18 + x * c - y * s, 1.40 + x * s + y * c, p.z); n = ${v3}(n.x * c - n.y * s, n.x * s + n.y * c, n.z);
+      }
+      ${f} lean = -(0.03 * amp + 0.55 * crouch + 0.12 * leap) * smoothstep(0.86, 1.05, p.y);
+      ${bend('lean', '0.92')}
+    }
+    p.y -= low;
+    ${gpu ? 'position = vec4<f32>(p, position.w)' : 'position = vec4(p, position.w)'}; normal = n;
+  }`;
+};
+export const poseBit: ShaderBit = {
+  name: 'sumyPose', level: 'shape',
+  bindings: { instance: { anim: 'vec4<f32>', top: 'vec4<f32>' } },
+  gpu: { vertex: { beforeTransform: poseCode(true) } },
+  gl: { vertex: { beforeTransform: poseCode(false) } },
+};
+const clothesCode = (gpu: boolean) => {
+  const v3 = gpu ? 'vec3<f32>' : 'vec3', int = gpu ? 'let' : 'int', f = gpu ? 'let' : 'float', cast = gpu ? 'i32' : 'int', uv = gpu ? 'input.vUV' : 'vUV';
+  return `{
+    ${int} zone = ${cast}(${uv}.x * 8.0); ${f} tan = fract(instance.bottom.w * 7.3); roughness = 0.85;
+    if (zone == 0) { albedo = mix(${v3}(0.55, 0.32, 0.22), ${v3}(0.40, 0.21, 0.13), tan); roughness = 0.6; }
+    else if (zone == 1) { albedo = instance.top.rgb; }
+    else if (zone == 2) { albedo = instance.bottom.rgb; }
+    else if (zone == 3) { albedo = mix(${v3}(0.02, 0.018, 0.018), ${v3}(0.42, 0.40, 0.37), step(0.6, tan)); roughness = 0.6; }
+    else if (zone == 4) { ${f} h = floor(instance.bottom.w); albedo = mix(mix(${v3}(0.020, 0.012, 0.008), ${v3}(0.10, 0.045, 0.018), min(h, 1.0)), mix(${v3}(0.30, 0.18, 0.07), ${v3}(0.36, 0.35, 0.34), max(h - 2.0, 0.0)), step(2.0, h)); roughness = 0.55; }
+    else if (zone == 5) { albedo = mix(instance.bottom.rgb * 0.6 + 0.02, ${v3}(0.16, 0.035, 0.025), step(0.5, fract(tan * 5.0))); }
+    else if (zone == 6) { albedo = ${v3}(0.015, 0.012, 0.012); roughness = 0.25; }
+    else { albedo = ${v3}(0.36, 0.12, 0.10); roughness = 0.5; }
+  }`;
+};
+export const clothesBit: ShaderBit = {
+  name: 'sumyClothes',
+  bindings: { instance: { top: 'vec4<f32>', bottom: 'vec4<f32>' } },
+  gpu: { fragment: { material: clothesCode(true) } },
+  gl: { fragment: { material: clothesCode(false) } },
+};

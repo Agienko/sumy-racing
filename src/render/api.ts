@@ -7,6 +7,9 @@ export interface CameraState { eye: Vec3; target: Vec3; fov: number }
 /** Машина потоку. pose: нуль на дорозі, ніс уздовж +z */
 export interface TrafficFrame { id: number; model: number; paint: number; pose: Pose; spin: number; steer: number; braking: boolean; /** -1 праворуч, 0, 1 ліворуч, 2 аварійка */ blink: number }
 
+/** Перехожий: ноги в (x, y, z), обличчям туди, куди дивиться yaw (0 = +z). Усі частки 0..1 */
+export interface PersonFrame { id: number; figure: number; seed: number; x: number; y: number; z: number; yaw: number; /** Фаза кроку, рад */ phase: number; stride: number; leap: number; crouch: number }
+
 export interface FrameState {
   dt: number;
   camera: CameraState;
@@ -19,6 +22,7 @@ export interface FrameState {
   speedKmh: number;
   damage: DamageFrame;
   traffic: readonly TrafficFrame[];
+  people: readonly PersonFrame[];
   /** Нові вм'ятини на машинах потоку */
   trafficDents: readonly { id: number; dent: Dent }[];
   /** Стан світлофорів: 0 червоний, 1 червоний із жовтим, 2 зелений, 3 жовтий */

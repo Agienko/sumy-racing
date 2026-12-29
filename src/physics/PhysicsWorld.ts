@@ -13,6 +13,7 @@ export const GROUP = { player: kind(1, 0xffff), driven: kind(2, 1 | 4 | 8), wrec
 export class PhysicsWorld {
   readonly world: RAPIER.World;
   readonly terrain: Terrain;
+  private readonly play: Level['play']; private readonly high: number;
   private readonly walls = new Set<number>();
   private readonly surfaces = new Map<number, Surface>();
 
@@ -24,6 +25,7 @@ export class PhysicsWorld {
   private constructor(level: Level) {
     this.world = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
     this.world.timestep = STEP;
+    this.play = level.play; this.high = level.high;
     const land = (this.terrain = new Terrain(level.terrain)), top = (x: number, z: number) => land.height(x, z) + level.high;
     const fixed = (d: RAPIER.ColliderDesc, x: number, y: number, z: number, friction = 0.4, surface: Surface = 'stone') => { const c = this.world.createCollider(d.setTranslation(x, y, z).setFriction(friction).setCollisionGroups(GROUP.fixed)); this.surfaces.set(c.handle, surface); return c; };
     const pole = (x: number, z: number, r: number, h: number, surface: Surface = 'metal') => fixed(RAPIER.ColliderDesc.cylinder(h / 2, r), x, top(x, z) + h / 2, z, 0.4, surface);
@@ -58,10 +60,24 @@ export class PhysicsWorld {
 
   name(collider: number, surface: Surface | null): void { if (surface) this.surfaces.set(collider, surface); else this.surfaces.delete(collider); }
 
+  /** Висота землі, тротуару чи сходинки в точці. Поза межами їзди тіл немає, там вважаємо все тротуаром */
+  floor(x: number, z: number): number {
+    const y = this.terrain.height(x, z), [x0, z0, x1, z1] = this.play;
+    if (x < x0 - 10 || x > x1 + 10 || z < z0 - 10 || z > z1 + 10) return y + this.high;
+    const hit = this.world.castRay(new RAPIER.Ray({ x, y: y + 0.7, z }, { x: 0, y: -1, z: 0 }), 1.2, true, undefined, undefined, undefined, undefined, (c) => this.surfaces.get(c.handle) === 'ground');
+    return hit ? y + 0.7 - hit.timeOfImpact : y;
+  }
+
   /** Яку частку шляху видно до першої стіни будинку, 0..1. Щоб камера не ховалася за будинок. */
   clearTo(from: Vec3, to: Vec3): number {
     const d = { x: to.x - from.x, y: to.y - from.y, z: to.z - from.z };
     return this.world.castRay(new RAPIER.Ray(from, d), 1, true, undefined, undefined, undefined, undefined, (c) => this.walls.has(c.handle))?.timeOfImpact ?? 1;
+  }
+
+  /** Чи вільний шлях від усього твердого, крім землі: стіни, дерева, лави, Альтанка, машини потоку */
+  open(from: Vec3, to: Vec3): boolean {
+    const d = { x: to.x - from.x, y: to.y - from.y, z: to.z - from.z };
+    return !this.world.castRay(new RAPIER.Ray(from, d), 1, true, undefined, undefined, undefined, undefined, (c) => (this.surfaces.get(c.handle) ?? 'ground') !== 'ground');
   }
 
   /** Чи бачить точка сонце повз будинки */

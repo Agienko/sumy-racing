@@ -6,10 +6,13 @@ import { Vehicle } from '../physics/Vehicle.ts';
 import type { DriveInput } from '../physics/Vehicle.ts';
 import { TrafficBodies } from '../physics/TrafficBodies.ts';
 import { Traffic } from '../traffic/Traffic.ts';
-import type { Player } from '../traffic/Traffic.ts';
+import type { PeopleData } from '../people/Paths.ts';
+import type { People, Person, Threat } from '../people/People.ts';
 import type { TrafficData } from '../traffic/Network.ts';
+import { PEOPLE } from '../config/people.ts';
 import { VEHICLE } from '../config/vehicle.ts';
-import type { CameraState, GameRenderer } from '../render/api.ts';
+import type { CameraState, GameRenderer, PersonFrame } from '../render/api.ts';
+import { createPeople } from './crowd.ts';
 import { CameraRig } from './CameraRig.ts';
 import { Damage } from './Damage.ts';
 import { Input } from './Input.ts';
@@ -24,8 +27,9 @@ export class Game {
   readonly damage: Damage;
   readonly traffic: Traffic;
   readonly bodies: TrafficBodies;
+  readonly people: People;
   private readonly debris: Debris;
-  private readonly me: Player = { x: 0, z: 0, ux: 1, uz: 0, hl: VEHICLE.bodyHalf.z, hw: VEHICLE.bodyHalf.x, v: 0, still: 0 };
+  private readonly me: Threat = { x: 0, z: 0, ux: 1, uz: 0, hl: VEHICLE.bodyHalf.z, hw: VEHICLE.bodyHalf.x, v: 0, still: 0, vx: 0, vz: 0, turn: 0 };
   private eye: CameraState | null = null;
   readonly camera = new CameraRig();
   readonly roads: Roads;
@@ -40,7 +44,7 @@ export class Game {
   readonly frames: number[] = []; readonly cpu: number[] = [];
   private readonly physics: PhysicsWorld; private readonly renderer: GameRenderer;
 
-  constructor(level: Level, traffic: TrafficData, physics: PhysicsWorld, renderer: GameRenderer) {
+  constructor(level: Level, traffic: TrafficData, people: PeopleData, physics: PhysicsWorld, renderer: GameRenderer) {
     this.physics = physics; this.renderer = renderer; this.roads = new Roads(level);
     const s = this.roads.lane(START.x, START.z, START.dx, START.dz) ?? { x: 0, z: 0, yaw: 0 };
     this.vehicle = new Vehicle(physics, Vehicle.stand(physics, s.x, s.z, s.yaw));
@@ -50,12 +54,15 @@ export class Game {
     this.traffic = new Traffic(traffic, physics.terrain);
     this.bodies = new TrafficBodies(physics, this.traffic);
     this.traffic.fill(this.player(0));
+    this.people = createPeople(level, people, physics, this.traffic, this.seen);
+    this.people.fill(this.me);
   }
 
   /** Гравець очима інших водіїв */
-  private player(dt: number): Player {
+  private player(dt: number): Threat {
     const { p, q } = this.next, f = rotate(q, { x: 0, y: 0, z: 1 }), l = Math.hypot(f.x, f.z) || 1, v = this.vehicle.body.linvel(), m = this.me;
     m.x = p.x; m.z = p.z; m.ux = f.x / l; m.uz = f.z / l; m.v = v.x * m.ux + v.z * m.uz;
+    m.vx = v.x; m.vz = v.z; m.turn = this.vehicle.body.angvel().y;
     m.still = Math.hypot(v.x, v.z) < 0.6 ? m.still + dt : 0;
     return m;
   }
@@ -78,6 +85,7 @@ export class Game {
     this.vehicle.reset(x, z, yaw);
     this.traffic.clear(x, z, 9);
     this.prev = this.next = this.vehicle.pose();
+    this.people.clear(x, z, 4);
     this.camera.snap();
   }
 
@@ -96,6 +104,7 @@ export class Game {
       this.acc -= STEP;
       const me = this.player(STEP);
       this.traffic.step(STEP, me, this.seen);
+      this.people.step(STEP, me);
       this.bodies.before(me);
       v.update(drive);
       this.physics.step();
@@ -113,6 +122,7 @@ export class Game {
       dt: this.paused ? 0 : dt, camera: this.eye, cabin: this.camera.cabin, car, wheels: [0, 1, 2, 3].map((i) => v.wheel(i)), steer: v.steer,
       braking: drive.handbrake || (drive.throttle < 0 && v.speed > 0.5), speedKmh: Math.abs(v.speed) * 3.6, damage: this.damage.frame(t),
       traffic: this.traffic.cars.map((c) => ({ id: c.id, model: c.model, paint: c.paint, pose: mixPose(c.last, c.pose, t), spin: c.spin, steer: c.steer, braking: c.mode !== 'drive' || c.accel < -0.7 || c.v < 0.15, blink: this.traffic.blink(c) })),
+      people: this.people.list.map((p) => personFrame(p, t)),
       trafficDents: this.bodies.takeDents(), signals: this.traffic.signals.state, street: this.street, paused: this.paused, debug: this.debug ? this.lines : null,
     });
     this.cpu.push(performance.now() - start);
@@ -130,7 +140,13 @@ export class Game {
     const s = this.renderer.stats(), last = this.frames.slice(-60), avg = last.reduce((a, b) => a + b, 0) / last.length, cpu = this.cpu.slice(-60);
     this.lines = [
       `FPS ${(1000 / avg).toFixed(0)}  найдовший кадр ${Math.max(...last).toFixed(1)} мс`, `процесор ${(cpu.reduce((a, b) => a + b, 0) / cpu.length).toFixed(1)} мс на кадр`,
-      `виклики малювання ${s.drawCalls}`, ...Object.entries(s.byPass).map(([k, n]) => `  ${k}: ${n}`), `об'єкти ${s.meshes}`, `машини ${this.traffic.cars.length}, з фізикою ${this.bodies.count}`, `${s.backend} ${s.width}x${s.height}`,
+      `виклики малювання ${s.drawCalls}`, ...Object.entries(s.byPass).map(([k, n]) => `  ${k}: ${n}`), `об'єкти ${s.meshes}`, `машини ${this.traffic.cars.length}, з фізикою ${this.bodies.count}`, `люди ${this.people.list.length}`, `${s.backend} ${s.width}x${s.height}`,
     ];
   }
+}
+
+function personFrame(p: Person, t: number): PersonFrame {
+  const mix = (a: number, b: number) => a + (b - a) * t, turn = Math.atan2(Math.sin(p.yaw - p.pyaw), Math.cos(p.yaw - p.pyaw));
+  const air = p.mood === 'leap' ? Math.sin(Math.min(1, p.time / p.span) * Math.PI) ** 0.6 : 0, down = p.mood === 'land' ? Math.sin(Math.min(1, p.time / PEOPLE.land) * Math.PI) * 0.8 : 0;
+  return { id: p.id, figure: p.figure, seed: p.seed, x: mix(p.px, p.x), y: mix(p.py, p.y) + p.lift, z: mix(p.pz, p.z), yaw: p.pyaw + turn * t, phase: p.phase, stride: Math.min(1.15, p.speed / 1.2), leap: air, crouch: down };
 }

@@ -16,7 +16,7 @@ await Promise.all(readdirSync(from).filter((f) => !only || f.includes(only)).map
     const q = /^light|^sun/.test(f) ? '94' : /_n\./.test(f) ? '90' : '86';
     await run('cwebp', ['-quiet', '-m', '6', '-sharp_yuv', '-q', q, '-alpha_q', '95', `${from}/${f}`, '-o', `${to}/${f.replace('.png', '.webp')}`]);
   } else if (f.endsWith('.glb')) {
-    if (['props.glb', 'car.glb', 'traffic.glb'].includes(f)) { copyFileSync(`${from}/${f}`, `${to}/${f}`); return; }   // квантування ховає масштаб у вузлах, а дерева беремо як голу геометрію
+    if (['props.glb', 'car.glb', 'traffic.glb', 'people.glb'].includes(f)) { copyFileSync(`${from}/${f}`, `${to}/${f}`); return; }   // квантування ховає масштаб у вузлах, а дерева беремо як голу геометрію
     const doc = (await io.read(`${from}/${f}`)).setLogger(quiet);
     if (f === 'ground.glb') {   // земля лежить шарами з різницею 8 мм, тому положення лишаємо точними
       await doc.transform(weld(), reorder({ encoder: MeshoptEncoder, target: 'size' }), quantize({ pattern: /^(NORMAL|TEXCOORD|COLOR)/, quantizeTexcoord: 16, quantizeNormal: 10 }));

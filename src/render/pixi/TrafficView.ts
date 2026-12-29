@@ -9,7 +9,7 @@ import { crumple } from './crumple.ts';
 
 /** Місць у пакеті: машини, їхні колеса, тіні під ними */
 const CARS = 34, WHEELS = CARS, SHADES = CARS * 5, FLIP = axisAngle(0, 1, 0, Math.PI);
-const linear = (c: number): number => { const v = c / 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
+export const linear = (c: number): number => { const v = c / 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
 
 interface Soft { geometry: Geometry3D; pos: Float32Array; nrm: Float32Array; rest: Float32Array }
 interface Slot { id: number; model: number; soft: Soft | null }
@@ -27,13 +27,9 @@ export class TrafficView {
     const model = new Model3D({ source }), take = (name: string): Geometry3D => { const n = model.getChildByLabel(name, true) as Container3D | null, m = n && first(n); if (!m) throw new Error(`Немає моделі ${name}`); return m.geometry as Geometry3D; };
     this.bodies = MODELS.map((k) => take(k.name));
     const wheel = take('wheel');
-    // номер власного проходу дізнаємося зі звичайної сітки
-    const probe = new Mesh3D({ geometry: wheel, material, castShadow: false }), base = probe.renderPassMask; probe.enablePass(reflectPass);
-    const passes = RenderPassBit.OPAQUE | RenderPassBit.SHADOW | (probe.renderPassMask & ~base);
-    probe.destroy();
+    const passes = RenderPassBit.OPAQUE | RenderPassBit.SHADOW | passBit(wheel, material, reflectPass);
     this.batch = new BatchedMesh3D({ size: CARS * 6, label: 'traffic', parent: world, instanceData: { paint: { value: [1, 1, 1, 1], type: 'vec4<f32>' }, lamps: { value: [0, 0, 0, 0], type: 'vec4<f32>' } } });
-    const shade = new Geometry3D({ positions: new Float32Array([-1, 0, -1, 1, 0, -1, 1, 0, 1, -1, 0, 1]), normals: new Float32Array([0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0]), uvs: new Float32Array([0, 0, 1, 0, 1, 1, 0, 1]), indices: new Uint32Array([0, 2, 1, 0, 3, 2]) });
-    const dark = shadeMaterial();
+    const shade = shadeGeometry(), dark = shadeMaterial();
     const set = (i: number, g: Geometry3D, mat: BaseMaterial3D, pass: number) => { this.batch.setGeometryAt(i, g); this.batch.setMaterialAt(i, mat); this.batch.setPassesAt(i, pass); this.batch.setVisibleAt(i, false); };
     for (let i = 0; i < CARS; i++) {
       set(i, this.bodies[i % this.bodies.length], material, passes);
@@ -104,15 +100,23 @@ export class TrafficView {
   }
 }
 
-/** М'яка темна пляма під машиною: запечене світло про рухоме не знає */
-function shadeMaterial(): FlatMaterial {
+/** Номер власного проходу дізнаємося зі звичайної сітки */
+export function passBit(geometry: Geometry3D, material: Material3D, pass: string): number {
+  const probe = new Mesh3D({ geometry, material, castShadow: false }), base = probe.renderPassMask; probe.enablePass(pass);
+  const bit = probe.renderPassMask & ~base; probe.destroy(); return bit;
+}
+
+export const shadeGeometry = (): Geometry3D => new Geometry3D({ positions: new Float32Array([-1, 0, -1, 1, 0, -1, 1, 0, 1, -1, 0, 1]), normals: new Float32Array([0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0]), uvs: new Float32Array([0, 0, 1, 0, 1, 1, 0, 1]), indices: new Uint32Array([0, 2, 1, 0, 3, 2]) });
+
+/** М'яка темна пляма під машиною чи (round) людиною: запечене світло про рухоме не знає */
+export function shadeMaterial(round = false): FlatMaterial {
   const N = 64, px = new Uint8Array(N * N * 4);
   for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
-    const a = (k: number, edge: number) => Math.min(1, Math.max(0, (1 - Math.abs((k + 0.5) / N * 2 - 1)) / edge)), v = a(i, 0.5) * a(j, 0.26);
-    px[(j * N + i) * 4 + 3] = Math.round(200 * v * v * (3 - 2 * v));
+    const a = (k: number, edge: number) => Math.min(1, Math.max(0, (1 - Math.abs((k + 0.5) / N * 2 - 1)) / edge)), v = round ? Math.max(0, 1 - Math.hypot((i + 0.5) / N * 2 - 1, (j + 0.5) / N * 2 - 1)) : a(i, 0.5) * a(j, 0.26);
+    px[(j * N + i) * 4 + 3] = Math.round((round ? 170 : 200) * v * v * (3 - 2 * v));
   }
   const map = new Texture({ source: new BufferImageSource({ resource: px, width: N, height: N, format: 'rgba8unorm', alphaMode: 'no-premultiply-alpha' }) });
   return new FlatMaterial({ baseColorTexture: map, alphaMode: 'blend' });
 }
 
-function first(n: Container3D): Mesh3D | null { if (n instanceof Mesh3D) return n; for (const c of n.children) { const m = first(c as Container3D); if (m) return m; } return null; }
+export function first(n: Container3D): Mesh3D | null { if (n instanceof Mesh3D) return n; for (const c of n.children) { const m = first(c as Container3D); if (m) return m; } return null; }

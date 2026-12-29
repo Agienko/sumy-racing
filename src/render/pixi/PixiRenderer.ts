@@ -5,12 +5,13 @@ import { Application, Assets, BufferImageSource, RendererType, RenderTexture, Te
 import { Terrain } from '../../core/terrain.ts';
 import type { Level, Vec3 } from '../../core/types.ts';
 import type { FrameState, GameRenderer, QualitySettings, RenderStats } from '../api.ts';
-import { bakedBit, probeBit, trafficBit, wetBit } from './bits.ts';
+import { bakedBit, clothesBit, poseBit, probeBit, trafficBit, wetBit } from './bits.ts';
 import { CarView } from './CarView.ts';
 import { FarCity } from './farCity.ts';
 import { Hud } from './Hud.ts';
 import { Particles } from './Particles.ts';
 import { createSky } from './sky.ts';
+import { PeopleView } from './PeopleView.ts';
 import { TrafficView } from './TrafficView.ts';
 
 const BASE = `${import.meta.env.BASE_URL}city/`;
@@ -57,7 +58,7 @@ export class PixiRenderer implements GameRenderer {
   private readonly wet: Material3D[] = [];
   private readonly lods: Lod[] = [];
   private car!: CarView;
-  private traffic!: TrafficView;
+  private traffic!: TrafficView; private people!: PeopleView;
   /** Лампи світлофорів: сигнал, червона, жовта, зелена */
   private readonly signals: { sig: number; lamps: Mesh3D[]; near: boolean }[] = [];
   private particles!: Particles;
@@ -114,9 +115,9 @@ export class PixiRenderer implements GameRenderer {
     const tile = (name: string) => T(name, { addressMode: 'repeat', autoGenerateMipmaps: true, maxAnisotropy: 8 });
     const atlas = (name: string) => T(name, { autoGenerateMipmaps: true, maxAnisotropy: 4 });
     const M = (name: string) => Assets.load<Scene3DSource>(`${BASE}${name}.glb`);
-    const [lightG, sunG, lightB, sunB, asphalt, asphaltN, puddles, paving, pavingN, grass, plaster, roof, windows, windowsE, windowsR, foliage, lace, bark, ground, city, props, car, traffic, probeBytes] = await Promise.all([
+    const [lightG, sunG, lightB, sunB, asphalt, asphaltN, puddles, paving, pavingN, grass, plaster, roof, windows, windowsE, windowsR, foliage, lace, bark, ground, city, props, car, traffic, people, probeBytes] = await Promise.all([
       srgb('light_G'), srgb('sun_G'), srgb('light_B'), srgb('sun_B'), tile('asphalt'), tile('asphalt_n'), tile('puddles'), tile('paving'), tile('paving_n'), tile('grass'), tile('plaster'), tile('roof'),
-      atlas('windows'), atlas('windows_e'), atlas('windows_r'), atlas('foliage'), atlas('lace'), tile('bark'), M('ground'), M('city'), M('props'), M('car'), M('traffic'), fetch(`${BASE}probe.bin`).then((r) => r.arrayBuffer()),
+      atlas('windows'), atlas('windows_e'), atlas('windows_r'), atlas('foliage'), atlas('lace'), tile('bark'), M('ground'), M('city'), M('props'), M('car'), M('traffic'), M('people'), fetch(`${BASE}probe.bin`).then((r) => r.arrayBuffer()),
     ]);
     const v = this.view;
     this.hud.attribution = level.attribution;
@@ -233,6 +234,7 @@ export class PixiRenderer implements GameRenderer {
 
     this.car = new CarView(car, lit, v.root, REFLECT);
     this.traffic = new TrafficView(traffic, lit({ baseColor: 0xffffff, baseColorTexture: Texture.WHITE, metallic: 0, roughness: 0.5 }, {}, [trafficBit]), v.root, REFLECT);
+    this.people = new PeopleView(people, lit({ baseColor: 0xffffff, baseColorTexture: Texture.WHITE, metallic: 0, roughness: 0.85 }, {}, [poseBit, clothesBit]), v.root, REFLECT);
     this.particles = new Particles(v.root, (x, z) => land.height(x, z));
     this.applyPasses();
   }
@@ -261,6 +263,7 @@ export class PixiRenderer implements GameRenderer {
     this.last = p;
     this.car.update(s);
     this.traffic.update(s);
+    this.people.update(s.people, eye);
     this.particles.update(s.dt, eye, s.damage, s.car, { x: (p.x - was.x) * k, y: 0, z: (p.z - was.z) * k });
     const yaw = Math.atan2(2 * (q.x * q.z + q.w * q.y), 1 - 2 * (q.x ** 2 + q.y ** 2)), spot = [s.car.p.x, s.car.p.z, Math.sin(yaw), Math.cos(yaw)];
     const under = this.land.height(p.x, p.z);
