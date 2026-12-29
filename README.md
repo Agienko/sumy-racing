@@ -14,7 +14,7 @@ npm run dev
 - `npm test`: фізика, пошкодження, рух потоку й перехожі без браузера
 - Параметри: машина `src/config/vehicle.ts`, пошкодження `src/config/damage.ts`, потік `src/config/traffic.ts`, перехожі `src/config/people.ts`, довантаження міста `src/config/stream.ts`
 - `npm run build`: перевірка типів і збірка
-- `node tools/measure.mjs http://localhost:5180 <тека> drive`: FPS у чистому профілі Chrome (режими `drive`, `stream`, `tour`, `parts`, `draws`, `shots`, `crash`, `traffic`, `people`, `keys`)
+- `node tools/measure.mjs http://localhost:5180 <тека> drive`: FPS у чистому профілі Chrome (режими `drive`, `stream`, `smooth`, `tour`, `parts`, `draws`, `shots`, `crash`, `traffic`, `people`, `keys`)
 - `node tools/firefox.mjs http://localhost:5180 <файл.png>`: перевірка у Firefox
 
 ## Перебудова міста

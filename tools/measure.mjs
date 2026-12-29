@@ -1,6 +1,6 @@
 /**
  * Вимірює гру в окремому вікні Chrome з чистим профілем (не чіпає твій профіль).
- *   node tools/measure.mjs <url> <тека для скриншотів> drive|stream|tour|parts|draws|shots|crash|traffic|keys [--uncapped]
+ *   node tools/measure.mjs <url> <тека для скриншотів> drive|stream|smooth|tour|parts|draws|shots|crash|traffic|keys [--uncapped]
  */
 import { spawn } from 'node:child_process';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -41,6 +41,16 @@ try {
   if (mode === 'drive') {
     await place(...START); console.log('стоїть', JSON.stringify(await run(`${FPS} const a=await fps(4); return {...a,...st()}`)));
     console.log('їде  ', JSON.stringify(await run(`${FPS} ${PILOT} let mx=0; const iv=setInterval(()=>{mx=Math.max(mx,__renderer.stats().drawCalls)},400); const a=await fps(16); clearInterval(iv); const p=g.vehicle.pose().p; return {...a,maxDraws:mx,x:+p.x.toFixed(0),z:+p.z.toFixed(0)}`)));
+  } else if (mode === 'smooth') {   // повний газ 20 с: чи рівно рухаються машина й камера на екрані
+    for (const [n, x, z, dx, dz] of [['Харківська', 150, 4, 0.95, 0.3], ['назад', 700, 330, -0.9, -0.4], ['Соборна', 158, -195, 0, -1]]) {
+      await place(x, z, `Math.atan2(${dx},${dz})`);
+      console.log(n, JSON.stringify(await run(`const g=__game,rows=[];g.autopilot=()=>{g.traffic.cars.length=0;const p=g.vehicle.pose().p,q=g.vehicle.pose().q,fx=2*(q.x*q.z+q.w*q.y),fz=1-2*(q.x*q.x+q.y*q.y),l=g.roads.lane(p.x+fx*22,p.z+fz*22,fx,fz);const a=Math.atan2(l.x-p.x,l.z-p.z)-Math.atan2(fx,fz),e=Math.atan2(Math.sin(a),Math.cos(a));return {throttle:1,steer:Math.max(-1,Math.min(1,e*4)),handbrake:false}};
+      const R=__renderer,old=R.render;let last=performance.now();R.render=function(s){const now=performance.now(),e=s.camera.eye,p=s.car.p,T=s.camera.target;rows.push({t:now,ms:now-last,dt:s.dt*1000,d:Math.hypot(e.x-p.x,e.z-p.z),fov:s.camera.fov,up:e.y-p.y,pitch:Math.atan2(T.y-e.y,Math.hypot(T.x-e.x,T.z-e.z))*57.3,x:p.x,z:p.z,v:s.speedKmh,acc:g.acc});last=now;return old.call(this,s)};
+      await new Promise(r=>setTimeout(r,14000));delete R.render;
+      const out=[];let mv=0;for(let i=2;i<rows.length;i++){const a=rows[i-2],b=rows[i-1],c=rows[i];mv=Math.max(mv,c.v);const jp=Math.abs(c.pitch-2*b.pitch+a.pitch),ju=Math.abs(c.up-2*b.up+a.up),jd=Math.abs(c.d-2*b.d+a.d),jf=Math.abs(c.fov-2*b.fov+a.fov),step=Math.hypot(c.x-b.x,c.z-b.z)/(c.dt/1000||1)*3.6-c.v;if(c.ms>20||jp>.25||ju>.02||jd>.04||jf>.1||Math.abs(step)>12)out.push([((c.t-rows[0].t)/1000).toFixed(2),c.v.toFixed(0),'x'+c.x.toFixed(0),'ms'+c.ms.toFixed(0),'pitch'+jp.toFixed(2),'up'+ju.toFixed(3),'d'+jd.toFixed(3),'кут'+jf.toFixed(2),'крок'+step.toFixed(0)].join(' '))}
+      const rng=(k)=>{const v=rows.slice(60).map(r=>r[k]);return [Math.min(...v).toFixed(2),Math.max(...v).toFixed(2)]};
+      return {кадрів:rows.length,макс:mv.toFixed(0),ривків:out.length,up:rng('up'),pitch:rng('pitch'),d:rng('d'),кут:rng('fov'),перші:out.slice(0,40)}`), null, 1));
+    }
   } else if (mode === 'stream') {   // їзда через блоки: Харківський міст і проспект Шевченка, повний газ
     for (const [n, x, z, dx, dz, sec] of [['Харківська', 150, 4, 0.95, 0.3, 19], ['Шевченка', 428, -640, 0.1, -1, 16], ['Псел назад', 480, 158, -0.8, -0.6, 19]]) {
       await place(x, z, `Math.atan2(${dx},${dz})`);

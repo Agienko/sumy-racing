@@ -43,6 +43,7 @@ const player = (x: number, z: number, o: Partial<Player> = {}): Player => ({ x, 
 }
 /** Одна машина в точці смуги */
 const single = (t: Traffic, path: number, s: number, v = 10): TrafficCar => { t.cars.length = 0; t.fill(player(9999, 9999)); let c = t.cars[0]; if (!c) { t.fill(player(0, 300)); c = t.cars[0]; } t.cars.length = 0; Object.assign(c, { path, s, prev: -1, plan: [], off: 0, goal: 0, v, wait: 0, stuck: 0, model: 1, hl: 2.25, hw: 0.89 }); t.cars.push(c); return c; };
+const t0 = new Traffic(data, land, rng(1));
 const long = (f: (i: number) => boolean) => data.paths.map((_, i) => i).filter((i) => !data.paths[i].junction && !data.paths[i].dead && data.paths[i].sig === undefined && f(i));
 {
   const t = new Traffic(data, land, rng(5)), wide = long((i) => data.paths[i].left >= 0 && t.net.len[i] > 90)[0], c = single(t, wide, 10), at = t.net.at(wide, 70, { x: 0, z: 0, ux: 1, uz: 0 }), me = player(at.x, at.z, { ux: at.ux, uz: at.uz, still: 9 });
@@ -53,6 +54,25 @@ const long = (f: (i: number) => boolean) => data.paths.map((_, i) => i).filter((
   const t = new Traffic(data, land, rng(5)), narrow = long((i) => data.paths[i].left < 0 && data.paths[i].right < 0 && t.net.len[i] > 90), done: string[] = []; let hit = false, passed = 0;
   for (const id of narrow.slice(0, 5)) { const q = new Traffic(data, land, rng(6)), c = single(q, id, 10), at = q.net.at(id, 45, { x: 0, z: 0, ux: 1, uz: 0 }), me = player(at.x, at.z, { ux: at.ux, uz: at.uz, still: 9 }); for (let i = 0; i < 25 / DT; i++) { q.cars.splice(1); q.step(DT, me, () => true); if (!q.cars.includes(c)) break; hit ||= overlap(c, me); if ((c.x - me.x) * me.ux + (c.z - me.z) * me.uz > 10) { passed++; break; } } done.push(`${id}`); }
   check('одна смуга: об\'їжджає зустрічною', !hit && passed === done.length, `${passed} з ${done.length}`);
+}
+{
+  // гравець раптово став у потоці й стоїть 90 с: усі проїжджають, ніхто не торкається й не їде боком
+  let passed = 0, hits = 0, crab = 0, slow = 0; const spots: string[] = [];
+  for (const id of long((i) => t0.net.len[i] > 110 && data.paths[i].rank >= 40).filter((_, k) => k % 9 === 0).slice(0, 4)) {
+    const q = new Traffic(data, land, rng(id)), at = q.net.at(id, 60, { x: 0, z: 0, ux: 1, uz: 0 }), me = player(at.x, at.z, { ux: at.ux, uz: at.uz, still: 0 }); q.fill(me); const was = new Map<number, number>(), done = new Set<number>(); let left = 0;
+    for (let i = 0; i < 90 / DT; i++) {
+      me.still = i * DT > 1 ? i * DT : 0; const old = new Map(q.cars.map((c) => [c.id, [c.x, c.z]])); q.step(DT, me, () => true);
+      for (const c of q.cars) {
+        const al = (c.x - me.x) * me.ux + (c.z - me.z) * me.uz, la = Math.abs((c.x - me.x) * me.uz - (c.z - me.z) * me.ux), o = old.get(c.id);
+        if (overlap(c, me)) hits++;
+        if (o && c.v > 1 && la < 7 && Math.abs(al) < 40) crab = Math.max(crab, Math.abs(Math.atan2((c.x - o[0]) * c.uz - (c.z - o[1]) * c.ux, (c.x - o[0]) * c.ux + (c.z - o[1]) * c.uz)));
+        if (la < 7 && c.ux * me.ux + c.uz * me.uz > 0.9) { if (al < -5 && al > -60) was.set(c.id, i); if (al > 8 && was.has(c.id) && !done.has(c.id)) { done.add(c.id); passed++; } }
+      }
+      left = q.cars.filter((c) => c.stuck > 0 && c.wait > 25).length;
+    }
+    slow += left; spots.push(`${done.size}`);
+  }
+  check('гравець став у потоці: об\'їжджають плавно', hits === 0 && passed >= 8 && crab < 0.25 && slow === 0, `повз проїхало ${spots.join(', ')}, торкань ${hits}, рух боком до ${(crab * 57.3).toFixed(0)}°, застрягло ${slow}`);
 }
 { // гравець вискакує перед машиною
   const t = new Traffic(data, land, rng(5)), id = long((i) => t.net.len[i] > 90)[0], c = single(t, id, 10, 11), at = t.net.at(id, 42, { x: 0, z: 0, ux: 1, uz: 0 }); let hit = false, dec = 0;

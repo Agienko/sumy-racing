@@ -126,7 +126,7 @@ for f in bm.faces:
         elif BOOT[0] < c.y < BOOT[1] and abs(c.x) < .68: f[PART] = 2
 def patch(us, vs, mat, axis='front', off=.006, mirror=True, round_=.0, rim=None, side=1):
     """Сітка в площині, притиснута до поверхні кузова променями. axis: front (-y), back (+y), side (x)"""
-    if rim: patch((us[0] - rim, us[1] + rim), (vs[0] - rim, vs[1] + rim), 'black', axis, off - .003, mirror, round_, None, side)
+    if rim: off = max(off, .012); patch((us[0] - rim, us[1] + rim), (vs[0] - rim, vs[1] + rim), 'black', axis, off - .008, mirror, round_, None, side)   # ближче рамка на кутах прорізала б скло
     d = {'front': Vector((0, 1, 0)), 'back': Vector((0, -1, 0)), 'side': Vector((-side, 0, 0))}[axis]; nu, nv = 12, 6
     for sg in ((1, -1) if mirror else (1,)):
         g = []
@@ -146,7 +146,7 @@ patch((-.36, .36), (.50, .585), 'black', mirror=False, round_=.12);
 for z in (.522, .545, .568): patch((-.34, .34), (z - .004, z + .004), 'chrome', mirror=False, off=.012)
 patch((-.50, .50), (.30, .405), 'black', mirror=False, round_=.15); patch((-.255, .255), (.415, .492), 'plate', mirror=False, off=.012, rim=.008)
 patch((.60, .74), (.325, .385), 'head', round_=.5, rim=.01)
-patch((.43, .755), (.68, .80), 'tail', 'back', round_=.2, rim=.01); patch((-.40, .40), (.735, .755), 'tail', 'back', mirror=False); patch((-.26, .26), (.60, .69), 'plate', 'back', mirror=False, off=.012, rim=.008); patch((-.55, .55), (.36, .45), 'black', 'back', mirror=False, round_=.1); patch((.50, .60), (.40, .43), 'amber', 'back')
+patch((.43, .755), (.68, .80), 'tail', 'back', round_=.2, rim=.01); patch((-.40, .40), (.735, .755), 'tail', 'back', mirror=False); patch((-.26, .26), (.60, .69), 'plate', 'back', mirror=False, off=.012, rim=.008); patch((-.40, .40), (.345, .395), 'black', 'back', mirror=False, round_=.12); patch((.50, .64), (.36, .385), 'amber', 'back', round_=.3)
 for y0, y1 in ((.02, .15), (.70, .82)): patch((y0, y1), (.715, .738), 'chrome', 'side', off=.016, round_=.3, rim=.006)
 patch((-1.72, -1.66), (.60, .625), 'amber', 'side', round_=.4); patch((-.86, .86), (.335, .375), 'black', 'side', off=.008)
 for f in bm.faces:   # бампери разом із номерами, протитуманками й решітками на них

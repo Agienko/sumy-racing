@@ -1,6 +1,6 @@
 import RAPIER from '@dimforge/rapier3d-compat';
 import { VEHICLE as V } from '../config/vehicle.ts';
-import { approach, axisAngle, mul, rotate } from '../core/types.ts';
+import { approach, axisAngle, clamp, mul, rotate } from '../core/types.ts';
 import type { Contact } from '../core/damage.ts';
 import type { Pose, Quat, Vec3 } from '../core/types.ts';
 import { GROUP, STEP } from './PhysicsWorld.ts';
@@ -60,13 +60,15 @@ export class Vehicle {
     this.speed = v.x * f.x + v.y * f.y + v.z * f.z;
     const abs = Math.abs(this.speed), forward = this.speed > -0.5;
 
-    const st = V.steering, max = Math.max(st.minAngle, st.maxAngle / (1 + abs / st.halfAngleSpeed));
-    this.steer = approach(this.steer, input.steer * max, (input.steer === 0 ? st.returnRate : st.rate) * STEP);
+    const st = V.steering, base = V.wheels.frontZ - V.wheels.rearZ;
+    // на швидкості кермо повертає рівно настільки, скільки витримають шини: інакше машину кидає вбік ривком
+    const wide = st.maxAngle / (1 + abs / st.halfAngleSpeed), max = input.handbrake ? wide : Math.min(wide, (st.sideways * base) / Math.max(1, abs * abs));
+    this.steer = approach(this.steer, input.steer * max, (max / (input.steer === 0 ? st.returnTime : st.turnTime)) * STEP);
 
     let engine = 0, brake = 0;
     if (input.throttle > 0) {
       if (this.speed < -0.5) brake = 1;
-      else if (this.speed < V.engine.maxSpeed) engine = Math.min(V.engine.maxForce, V.engine.power / Math.max(1, abs)) * input.throttle;
+      else engine = Math.min(V.engine.maxForce, V.engine.power / Math.max(1, abs)) * input.throttle * clamp((V.engine.maxSpeed - this.speed) / 2, 0, 1);   // біля межі тяга спадає плавно, а не вмикається й вимикається
     } else if (input.throttle < 0) {
       if (forward && this.speed > 0.5) brake = -input.throttle;
       else if (abs < V.engine.maxReverse) engine = V.engine.reverseForce * input.throttle;

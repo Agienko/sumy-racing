@@ -3,6 +3,14 @@ import type { BaseMaterial3D } from '@pixi/3d';
 
 const ATTRS = [['positions', 'aPosition', 3], ['normals', 'aNormal', 3], ['uvs', 'aUV', 2], ['uvs1', 'aUV1', 2]] as const;
 
+/** Малювати лише перші n індексів. Рушій запам'ятовує кількість під час першого малювання, і без unload нові будинки не з'являлися б. */
+export function drawFirst(g: Geometry3D, n: number): void {
+  const buffer = g.indexBuffer, was = g.indexCount;
+  g.indexCount = n;
+  buffer.update(Math.ceil((n * (buffer.data as Uint32Array | Uint16Array).BYTES_PER_ELEMENT) / 4) * 4);
+  if (was !== n) g.unload();
+}
+
 /** Шматок спрощеного міста: клітинка будинків або земля одного блоку */
 export interface FarPart { key: string; /** Межі: x0, z0, x1, z1 */ box: [number, number, number, number]; mesh: Mesh3D; mirror: boolean }
 interface Range { key: string; box: FarPart['box']; mirror: boolean; from: number; to: number }
@@ -67,8 +75,7 @@ export class FarCity {
         if (ok(r, d)) { data.set(group.full.subarray(r.from, r.to), n); n += r.to - r.from; }
       }
       if (!n) { data.fill(0, 0, 3); n = 3; }   // 0 означало б «увесь буфер»
-      g.indexCount = n;
-      buffer.update(n * 4);
+      drawFirst(g, n);
     };
     for (const g of this.groups) {
       fill(g.shown, g, (r, d) => d < this.far && !this.hidden.has(r.key));

@@ -31,7 +31,7 @@ const queue = readdirSync(from).filter((f) => (!only || f.includes(only)) && f !
       old.forEach((n) => { const mesh = n.getMesh(); n.dispose(); mesh.dispose(); }); made.forEach((n) => scene.addChild(n));
       await doc.transform(prune({ keepAttributes: true }), quantize({ quantizePosition: 16, quantizeTexcoord: 16, quantizeNormal: 8, quantizationVolume: 'scene' }));
       doc.createExtension(EXTMeshoptCompression).setRequired(true).setEncoderOptions({ method: EXTMeshoptCompression.EncoderMethod.QUANTIZE });
-    } else await doc.transform(weld(), meshopt({ encoder: MeshoptEncoder, level: 'medium', quantizePosition: 16, quantizeTexcoord: 16, quantizeNormal: 8, quantizationVolume: 'scene' }));
+    } else await doc.transform(weld(), meshopt({ encoder: MeshoptEncoder, level: 'medium', quantizePosition: 16, quantizeTexcoord: 16, quantizeNormal: 8, quantizationVolume: 'mesh' }));   // «scene» дав би крок 3 см на все місто, і вікна провалювалися б у стіни
     zip(f, await io.writeBinary(doc));
   } else zip(f, readFileSync(`${from}/${f}`));
 };

@@ -4,6 +4,7 @@ import { PhysicsWorld, STEP } from '../src/physics/PhysicsWorld.ts';
 import { Vehicle } from '../src/physics/Vehicle.ts';
 import type { DriveInput } from '../src/physics/Vehicle.ts';
 import { Damage } from '../src/game/Damage.ts';
+import { CameraRig } from '../src/game/CameraRig.ts';
 import { Debris } from '../src/physics/Debris.ts';
 import { Roads } from '../src/game/Roads.ts';
 import { inside, Terrain } from '../src/core/terrain.ts';
@@ -22,6 +23,12 @@ async function setup(level: Level, x = 0, z = 0, yaw = 0, walls: Wall[] | null =
   const run = (sec: number, i: Partial<DriveInput> | (() => Partial<DriveInput>), each?: (t: number) => boolean | void) => { for (let t = 0; t < sec; t += STEP) { car.update({ throttle: 0, steer: 0, handbrake: false, ...(typeof i === 'function' ? i() : i) }); ph.step(); if (each?.(t)) return t; } return sec; };
   const upY = () => rotate(car.pose().q, { x: 0, y: 1, z: 0 }).y;
   return { ph, car, run, upY };
+}
+{
+  const { car, run } = await setup(pad, 0, -380); run(1, {});
+  // камера на повному газі: ні місце, ні кут огляду не стрибають між кадрами
+  const rig = new CameraRig(), seen: number[][] = []; run(17, { throttle: 1 }, () => { const s = rig.update(car.pose(), car.body.linvel(), STEP, () => 1, () => 0), p = car.pose().p; seen.push([Math.hypot(s.eye.x - p.x, s.eye.z - p.z), s.eye.y - p.y, s.fov]); });
+  const leap = [0, 1, 2].map((k) => Math.max(...seen.slice(1).map((r, i) => Math.abs(r[k] - seen[i][k])))); check('камера на швидкості не стрибає', car.speed > 35 && leap[0] < 0.03 && leap[1] < 0.03 && leap[2] < 0.3, `${(car.speed * 3.6).toFixed(0)} км/год, відстань ${(leap[0] * 100).toFixed(1)} см, висота ${(leap[1] * 100).toFixed(1)} см, кут ${leap[2].toFixed(2)}° за кадр`);
 }
 {
   const { car, run, upY } = await setup(pad); run(2, {});

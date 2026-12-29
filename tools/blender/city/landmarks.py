@@ -47,7 +47,7 @@ class Kit:
         for t in ts: s.ledge(f, t - w / 2, t + w / 2, z0, z1, d, col); s.ledge(f, t - w * .68, t + w * .68, z0, z0 + .4, d + .08, col); s.ledge(f, t - w * .7, t + w * .7, z1 - w * .8, z1, d + .1, capital or col)
     def window(s, f, t, z0, w, h, arch=True, cell=(0, 0), trim=(1, 1, 1), hood=False, deep=.03):
         """Шибка на стіні в рамі. Арка: верх = півколо"""
-        a, b, _, _, r, u, n, L = f; d = deep; P = lambda x, z, o: (a[0] + u[0] * x + n[0] * o, a[1] + u[1] * x + n[1] * o, z); l = lambda x, z: (r, x / L, (z - f[2]) / (f[3] - f[2])); e = .004; c, row = cell; U0, U1, V0, V1 = c / 4 + e, (c + 1) / 4 - e, 1 - (row + 1) / 4 + e, 1 - row / 4 - e
+        a, b, _, _, r, u, n, L = f; d = deep if s.detail else max(deep, .22); P = lambda x, z, o: (a[0] + u[0] * x + n[0] * o, a[1] + u[1] * x + n[1] * o, z); l = lambda x, z: (r, x / L, (z - f[2]) / (f[3] - f[2])); e = .004; c, row = cell; U0, U1, V0, V1 = c / 4 + e, (c + 1) / 4 - e, 1 - (row + 1) / 4 + e, 1 - row / 4 - e
         rr = w / 2; H = h - rr if arch else h; m = 8 if s.detail else 4; out = [(t - rr, z0), (t + rr, z0)] + ([(t + rr * math.cos(math.pi * i / m), z0 + H + rr * math.sin(math.pi * i / m)) for i in range(m + 1)] if arch else [(t + rr, z0 + h), (t - rr, z0 + h)])
         s.G.poly([P(x, z, d) for x, z in out], [(U0 + (U1 - U0) * (x - t + rr) / w, V0 + (V1 - V0) * (z - z0) / h) for x, z in out], [l(x, z) for x, z in out], (1, 1, 1), (*n, 0))
         if not s.detail: return

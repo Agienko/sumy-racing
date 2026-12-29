@@ -34,6 +34,15 @@ def tube(g, a, b, r0, r1, n, col):
         t0, t1 = TAU * i / n, TAU * (i + 1) / n; e = lambda t: tuple(u[k] * math.cos(t) + v[k] * math.sin(t) for k in range(3)); e0, e1 = e(t0), e(t1)
         g.poly([add(a, e0, r0), add(a, e1, r0), add(b, e1, r1), add(b, e0, r1)], [(i / n, 0), ((i + 1) / n, 0), ((i + 1) / n, L / 2), (i / n, L / 2)], None, col, [e0, e1, e1, e0])
 
+def limb(g, pts, rad, n, col):
+    """Гілка чи стовбур ламаною: сусідні відрізки мають спільне кільце вершин, тому на згинах немає щілин"""
+    dirs = [unit(add(b, a, -1)) for a, b in zip(pts, pts[1:])]; rings = []; u = unit(cross(dirs[0], (0, 0, 1) if abs(dirs[0][2]) < .9 else (1, 0, 0))); h = 0; H = [0]
+    for i, p in enumerate(pts):
+        d = unit(add(dirs[max(0, i - 1)], dirs[min(i, len(dirs) - 1)])); u = unit(add(u, d, -sum(x * y for x, y in zip(u, d)))); v = cross(d, u)
+        e = [tuple(u[k] * math.cos(TAU * j / n) + v[k] * math.sin(TAU * j / n) for k in range(3)) for j in range(n)]; rings.append((e, [add(p, q, rad[i]) for q in e])); H.append(H[-1] + (math.dist(p, pts[i + 1]) if i < len(dirs) else 0))
+    for i, ((e0, a), (e1, b)) in enumerate(zip(rings, rings[1:])):
+        for j in range(n): k = (j + 1) % n; g.poly([a[j], a[k], b[k], b[j]], [(j / n, H[i] / 2), ((j + 1) / n, H[i] / 2), ((j + 1) / n, H[i + 1] / 2), (j / n, H[i + 1] / 2)], None, col, [e0[j], e0[k], e1[k], e1[j]])
+
 def card(g, c, u, v, cell, n, col, two=True):
     """Квад листя з двох боків: нормаль однакова, щоб крона світилась м'яко. cell = (стовпець, рядок) атласу 2x2"""
     q = [add(add(c, u, -1), v, -1), add(add(c, u), v, -1), add(add(c, u), v), add(add(c, u, -1), v)]; x, y = cell[0] / 2 + .002, (1 - cell[1]) / 2 + .002; w = .496
@@ -44,14 +53,19 @@ def card(g, c, u, v, cell, n, col, two=True):
 def broad(seed, lod):
     r = random.Random(seed); leaf, bark = Geo(), Geo(); wide = 3.2 + .5 * (seed % 2); C = (0, 0, 6.7 + .5 * (seed % 2)); hz = 3.7 + .5 * (seed % 2); bc = (.42, .36, .30); sides = (9, 5, 3)[lod]
     bend = [(0, 0, 0), (r.uniform(-.1, .1), r.uniform(-.1, .1), 1.7), (r.uniform(-.25, .25), r.uniform(-.25, .25), 3.4), (r.uniform(-.4, .4), r.uniform(-.4, .4), 6.2), (0, 0, 9)]; rad = [.27, .19, .16, .10, .03]
-    for i in range(4): tube(bark, bend[i], bend[i + 1], rad[i], rad[i + 1], sides, bc)
+    limb(bark, bend, rad, sides, bc)
     if lod < 2:
         for i in range(8 if lod == 0 else 4):
-            a = i * 2.4 + seed; z = 2.7 + i * .5; s = (bend[2][0], bend[2][1], z); m = add(s, (math.cos(a) * 1.0, math.sin(a) * 1.0, 1.0)); e = add(s, (math.cos(a) * 2.3, math.sin(a) * 2.3, 2.5)); tube(bark, s, m, .085, .06, 5, bc); tube(bark, m, e, .06, .02, 4, bc)
+            a = i * 2.4 + seed; z = 2.7 + i * .5; s = (bend[2][0], bend[2][1], z); m = add(s, (math.cos(a) * 1.0, math.sin(a) * 1.0, 1.0)); e = add(s, (math.cos(a) * 2.3, math.sin(a) * 2.3, 2.5)); limb(bark, [s, m, e], [.085, .06, .02], 5, bc)
     q = random.Random(seed * 7); tufts = []   # крона = гілки-хмаринки різного розміру, однакові для всіх деталізацій
     for i in range(13): a = i * 2.4 + seed; h = -.75 + 1.65 * (i + .5) / 13; k = math.sqrt(max(0, 1 - (h * .92) ** 2)) * q.uniform(.55, .80); tufts.append(((k * wide * math.cos(a), k * wide * math.sin(a), C[2] + h * hz * .82), q.uniform(1.15, 1.75)))
+    hold = []   # жмути листя, що вже тримаються купи
     for i in range((260, 90, 26)[lod]):
-        o, R = tufts[i % 13]; e = unit((r.gauss(0, 1), r.gauss(0, 1), r.gauss(.15, 1))); m = r.uniform(.35, 1) ** .5; p = add(o, tuple(x * R * m for x in e)); s = (r.uniform(.55, .80), r.uniform(.95, 1.2), 1.8)[lod]
+        o, R = tufts[i % 13]; e = unit((r.gauss(0, 1), r.gauss(0, 1), r.gauss(.15, 1))); m = r.uniform(.35, 1) ** .5 * (.6 if lod == 0 and i < 39 else 1); p = add(o, tuple(x * R * m for x in e))
+        if lod == 0:   # крайній жмут, біля якого немає сусідів, висів би в повітрі: підтягуємо до середини хмаринки
+            while m > .3 and i >= 39 and sum(math.dist(p, x) < .75 for x in hold) < 2: m *= .85; p = add(o, tuple(x * R * m for x in e))
+            hold.append(p)
+        s = (r.uniform(.55, .80), r.uniform(.95, 1.2), 1.8)[lod]
         d = unit(add(unit(add(p, C, -1)), e, .9)); k = min(1, math.sqrt((p[0] / wide) ** 2 + (p[1] / wide) ** 2 + ((p[2] - C[2]) / hz) ** 2)) * .55 + .45 * m
         f = unit(add(d, (r.gauss(0, .55), r.gauss(0, .55), r.gauss(0, .55)))); u = unit(cross(f, (0, 0, 1) if abs(f[2]) < .95 else (1, 0, 0))); v = cross(f, u); t = r.random() * TAU; U = add(tuple(x * math.cos(t) for x in u), v, math.sin(t)); V = add(tuple(-x * math.sin(t) for x in u), v, math.cos(t))
         ao = (.40 + .60 * max(0, (k - .45) / .55)) * (.72 + .28 * (d[2] * .5 + .5)); tint = r.uniform(.85, 1.1); n = unit(add(d, (0, 0, .25))); card(leaf, p, tuple(x * s for x in U), tuple(x * s for x in V), (0, 0), n, (ao * tint, ao * r.uniform(.92, 1.02), ao * .9))

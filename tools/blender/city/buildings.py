@@ -129,7 +129,7 @@ class City:
             g.poly([P(t0, w0, d), P(t1, w0, d), P(t1, w1, d), P(t0, w1, d)], [(U0, V0), (U1, V0), (U1, V1), (U0, V1)], [LU(t0, w0), LU(t1, w0), LU(t1, w1), LU(t0, w1)], (1, 1, 1), N)
         gl = s.geo(s.lo, cell, 'glass')
         for o in openings:
-            glass(gl, o, .03)
+            glass(gl, o, .22)   # здалеку точності глибини не вистачає, тому скло помітно попереду стіни
             if near and o[6] == 2 and o[7] in (1, 2) and z0 < .1 and o[0] == 0 and o[1] % 3 == 1: s.glow.append((*P((o[2] + o[3]) / 2, 0, 1.3)[:2], 1.7))
         if not near: return
         gh = s.geo(s.hi, cell, 'glass'); plc = tuple(v * .55 for v in lin('#a39a8c')); red = lin('#a5342c')

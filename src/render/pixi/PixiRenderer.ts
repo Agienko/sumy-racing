@@ -9,7 +9,7 @@ import type { Level, Vec3 } from '../../core/types.ts';
 import type { FrameState, GameRenderer, QualitySettings, RenderStats } from '../api.ts';
 import { bakedBit, clothesBit, poseBit, probeBit, trafficBit, wetBit } from './bits.ts';
 import { CarView } from './CarView.ts';
-import { FarCity } from './farCity.ts';
+import { drawFirst, FarCity } from './farCity.ts';
 import type { FarPart } from './farCity.ts';
 import { Hud } from './Hud.ts';
 import { Particles } from './Particles.ts';
@@ -299,10 +299,10 @@ export class PixiRenderer implements GameRenderer {
   private refill(tile: TileView): void {
     tile.dirty = false;
     for (const { mesh, geometry, full, cells } of tile.town) {
-      const buffer = geometry.indexBuffer, data = buffer.data as Uint32Array; let n = 0;
+      const data = geometry.indexBuffer.data as Uint32Array; let n = 0;
       for (const c of cells) if (tile.near.has(c.name)) { data.set(full.subarray(c.from, c.to), n); n += c.to - c.from; }
       mesh.visible = n > 0;
-      if (n) { geometry.indexCount = n; buffer.update(Math.ceil((n * data.BYTES_PER_ELEMENT) / 4) * 4); }
+      if (n) drawFirst(geometry, n);
     }
   }
 
@@ -339,6 +339,7 @@ export class PixiRenderer implements GameRenderer {
     const cam = this.view.camera, { eye, target } = s.camera;
     cam.position.set(eye.x, eye.y, eye.z);
     cam.fov = s.camera.fov;
+    cam.near = s.cabin ? 0.12 : 0.4;   // що далі ближня межа, то точніша глибина вдалині: менше мерехтіння
     cam.lookAt(target);
     this.poseMirror(eye, target);
 
