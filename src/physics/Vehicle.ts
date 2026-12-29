@@ -1,6 +1,6 @@
 import RAPIER from '@dimforge/rapier3d-compat';
 import { VEHICLE as V } from '../config/vehicle.ts';
-import { approach, axisAngle, clamp, mul, rotate } from '../core/types.ts';
+import { approach, axisAngle, mul, rotate } from '../core/types.ts';
 import type { Pose, Quat, Vec3 } from '../core/types.ts';
 import { STEP } from './PhysicsWorld.ts';
 import type { PhysicsWorld } from './PhysicsWorld.ts';
@@ -14,7 +14,8 @@ export class Vehicle {
   readonly body: RAPIER.RigidBody;
   private readonly ctrl: RAPIER.DynamicRayCastVehicleController;
   private readonly physics: PhysicsWorld;
-  private steer = 0;
+  /** Кут передніх коліс, рад; додатний = ліворуч */
+  steer = 0;
   /** м/с, додатна вперед */
   speed = 0;
 
@@ -91,12 +92,6 @@ export class Vehicle {
     this.body.setLinvel({ x: 0, y: 0, z: 0 }, true);
     this.body.setAngvel({ x: 0, y: 0, z: 0 }, true);
     this.steer = 0;
-  }
-
-  /** Повернути на дорогу поруч, зберігши напрямок вулиці */
-  recover(roadHalfWidth: number): void {
-    const p = this.body.translation(), f = rotate(this.body.rotation(), { x: 0, y: 0, z: 1 });
-    this.reset(clamp(p.x, -roadHalfWidth + 2.2, roadHalfWidth - 2.2), clamp(p.z, -125, 180), f.z > 0 ? 0 : Math.PI);
   }
 
   dispose(): void { this.physics.world.removeVehicleController(this.ctrl); }

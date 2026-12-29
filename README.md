@@ -1,6 +1,6 @@
 # Суми: вільна їзда
 
-Браузерна 3D-гра. Зараз готовий етап 0: перевірка рушія на тестовій вулиці (це ще не Суми).
+Браузерна 3D-гра. Зараз готовий етап 1: Покровська площа біля Альтанки за даними OpenStreetMap.
 
 ```bash
 npm install
@@ -9,10 +9,21 @@ npm run dev
 
 Відкрий http://localhost:5180. Рушій вибирається сам; примусово: `?renderer=webgpu` або `?renderer=webgl`.
 
-Керування: WASD або стрілки, пробіл = ручне гальмо, C = камера, R = на дорогу, F3 = показники.
+Керування: WASD або стрілки, пробіл = ручне гальмо, C = камера, R = на дорогу, Esc = пауза, F3 = показники.
 
 - `npm test`: фізика машини без браузера
 - `npm run build`: перевірка типів і збірка
-- `node tools/measure.mjs http://localhost:5180 <тека> drive`: FPS у чистому профілі Chrome (режими `drive`, `parts`, `shots`, `keys`)
+- `node tools/measure.mjs http://localhost:5180 <тека> drive`: FPS у чистому профілі Chrome (режими `drive`, `parts`, `draws`, `shots`, `keys`)
 - `node tools/firefox.mjs http://localhost:5180 <файл.png>`: перевірка у Firefox
-- Моделі та світло: `Blender -b --factory-startup -P tools/blender/stage0.py -- public/stage0 2048 96`
+
+## Перебудова міста
+
+Готові моделі вже лежать у `public/city`. Перебудова потрібна лише після змін карти чи генераторів (близько 5 хвилин на Apple M2 Pro, потрібні Blender 5.3 і `cwebp`):
+
+```bash
+BLENDER=/Applications/Blender.app/Contents/MacOS/Blender
+node tools/map/build.mjs
+"$BLENDER" -b --factory-startup -P tools/blender/car.py -- build/city
+"$BLENDER" -b --factory-startup -P tools/blender/stage1.py -- data/pokrovska.json build/city 4096 64
+node tools/pack.mjs
+```

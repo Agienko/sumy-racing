@@ -1,0 +1,18 @@
+{
+  "pokrovska": {
+    "title": "Покровська площа біля Альтанки",
+    "origin": { "lat": 50.9068, "lon": 34.7993 },
+    "play": [-240, -112, 205, 182],
+    "view": [-430, -300, 395, 372],
+    "altanka": "494672865",
+    "altankaShift": [0.835, 1.58],
+    "bollards": [["44722922", 14, 15], ["44722925", 10, 14]],
+    "styles": {
+      "_": "Стиль фасаду за припущенням. photo = звірено з фото з input/photos",
+      "402101765": { "style": "redbands", "roof": "mansard", "color": "#ece8de", "source": "photo", "note": "altanka-01, -02, -04: стоїть за Альтанкою навпроти сходів; білий фасад, червоні смуги, червоний мансардний дах" },
+      "111391542": { "style": "classic", "color": "#e9e3d2" }, "167989715": { "style": "classic", "color": "#d9b98c" },
+      "402101766": { "style": "office" }, "168115788": { "style": "classic", "color": "#dcc9a0" }, "494920262": { "style": "office", "color": "#d9d4c8" }, "167299232": { "style": "soviet", "color": "#d5cdbd" },
+      "645068847": { "style": "kiosk", "color": "#5d7a52" }
+    }
+  }
+}

@@ -1,4 +1,4 @@
-import { axisAngle, mixPose } from '../core/types.ts';
+import { mixPose, axisAngle, rotate } from '../core/types.ts';
 import type { Level, Pose } from '../core/types.ts';
 import { PhysicsWorld, STEP } from '../physics/PhysicsWorld.ts';
 import { Vehicle } from '../physics/Vehicle.ts';
@@ -6,63 +6,78 @@ import type { DriveInput } from '../physics/Vehicle.ts';
 import type { GameRenderer } from '../render/api.ts';
 import { CameraRig } from './CameraRig.ts';
 import { Input } from './Input.ts';
-import { Pedestrians } from './Pedestrians.ts';
+import { Roads } from './Roads.ts';
 
-export const PED_COUNT = 100;
+/** Старт: Покровська площа, обличчям до Альтанки й заходу сонця */
+const START = { x: 92, z: 2, dx: -1, dz: 0 };
 
 /** Ігровий цикл: фізика фіксованим кроком 60 Гц, картинка плавно між кроками */
 export class Game {
   readonly vehicle: Vehicle;
   readonly camera = new CameraRig();
+  readonly roads: Roads;
   /** Для автоматичних перевірок: замінює клавіатуру */
   autopilot: ((t: number) => DriveInput) | null = null;
   debug = false;
+  paused = false;
   private readonly input = new Input();
-  private readonly peds: Pedestrians;
-  private readonly crates: Pose[] = [];
   private prev: Pose; private next: Pose;
-  private acc = 0; private time = 0; private carSun = 1; private lines: string[] = []; private statTime = 0;
+  private acc = 0; private time = 0; private lines: string[] = []; private statTime = 0; private street: string | null = null;
   /** Тривалості останніх кадрів і роботи процесора, мс */
   readonly frames: number[] = []; readonly cpu: number[] = [];
-  private readonly level: Level; private readonly physics: PhysicsWorld; private readonly renderer: GameRenderer;
+  private readonly physics: PhysicsWorld; private readonly renderer: GameRenderer;
 
   constructor(level: Level, physics: PhysicsWorld, renderer: GameRenderer) {
-    this.level = level; this.physics = physics; this.renderer = renderer;
-    this.vehicle = new Vehicle(physics, { p: { x: 2, y: 0.7, z: 122 }, q: axisAngle(0, 1, 0, Math.PI) });
-    this.peds = new Pedestrians(PED_COUNT, level);
+    this.physics = physics; this.renderer = renderer; this.roads = new Roads(level);
+    const s = this.roads.lane(START.x, START.z, START.dx, START.dz) ?? { x: 0, z: 0, yaw: 0 };
+    this.vehicle = new Vehicle(physics, { p: { x: s.x, y: 0.7, z: s.z }, q: axisAngle(0, 1, 0, s.yaw) });
     this.prev = this.next = this.vehicle.pose();
+  }
+
+  /** R: на найближчу вулицю, у свою смугу, носом у той бік, куди їхали */
+  recover(): void {
+    const { p, q } = this.vehicle.pose(), f = rotate(q, { x: 0, y: 0, z: 1 }), s = this.roads.lane(p.x, p.z, f.x, f.z);
+    if (s) this.place(s.x, s.z, s.yaw);
+  }
+
+  place(x: number, z: number, yaw: number): void {
+    this.vehicle.reset(x, z, yaw);
+    this.prev = this.next = this.vehicle.pose();
+    this.camera.snap();
   }
 
   tick(ms: number): void {
     const start = performance.now(), dt = Math.min(ms / 1000, 0.1);
-    this.time += dt;
-    if (this.input.take('KeyC')) { this.camera.cabin = !this.camera.cabin; this.camera.snap(); }
-    if (this.input.take('KeyR')) { this.vehicle.recover(this.level.road.halfWidth); this.prev = this.next = this.vehicle.pose(); this.camera.snap(); }
+    if (this.input.take('Escape')) { this.paused = !this.paused; this.input.clear(); }
     if (this.input.take('F3')) this.debug = !this.debug;
-
-    const drive = this.autopilot?.(this.time) ?? this.input.drive();
-    this.acc += dt;
+    if (!this.paused) {
+      this.time += dt;
+      if (this.input.take('KeyC')) { this.camera.cabin = !this.camera.cabin; this.camera.snap(); }
+      if (this.input.take('KeyR')) this.recover();
+    }
+    const v = this.vehicle, drive = this.autopilot?.(this.time) ?? this.input.drive();
+    if (!this.paused) this.acc += dt;
     while (this.acc >= STEP) {
       this.acc -= STEP;
-      this.vehicle.update(drive);
+      v.update(drive);
       this.physics.step();
       this.prev = this.next;
-      this.next = this.vehicle.pose();
+      this.next = v.pose();
     }
-    const car = mixPose(this.prev, this.next, this.acc / STEP), v = this.vehicle;
-    const sees = (p: { x: number; y: number; z: number }) => this.physics.seesSun({ x: p.x, y: p.y + 1.1, z: p.z }, this.level.toSun);
-    this.carSun += ((sees(car.p) ? 1 : 0) - this.carSun) * Math.min(1, dt * 8);
-    this.peds.update(dt, sees);
-    this.physics.cratePoses(this.crates);
-
+    const car = mixPose(this.prev, this.next, this.acc / STEP);
     this.renderer.render({
-      dt, camera: this.camera.update(car, v.body.linvel(), dt), cabin: this.camera.cabin, car, carSun: this.carSun, wheels: [0, 1, 2, 3].map((i) => v.wheel(i)),
-      braking: drive.handbrake || (drive.throttle < 0 && v.speed > 0.5), speedKmh: Math.abs(v.speed) * 3.6, peds: this.peds.views, crates: this.crates, debug: this.debug ? this.lines : null,
+      dt: this.paused ? 0 : dt, camera: this.camera.update(car, v.body.linvel(), this.paused ? 0 : dt, (a, b) => this.physics.clearTo(a, b)), cabin: this.camera.cabin, car, wheels: [0, 1, 2, 3].map((i) => v.wheel(i)), steer: v.steer,
+      braking: drive.handbrake || (drive.throttle < 0 && v.speed > 0.5), speedKmh: Math.abs(v.speed) * 3.6, street: this.street, paused: this.paused, debug: this.debug ? this.lines : null,
     });
     this.cpu.push(performance.now() - start);
     this.frames.push(ms);
     if (this.frames.length > 600) { this.frames.shift(); this.cpu.shift(); }
-    if (this.debug && (this.statTime += dt) > 0.5) { this.statTime = 0; this.updateDebug(); }
+    if ((this.statTime += dt) > 0.5) {
+      this.statTime = 0;
+      const r = this.roads.nearest(car.p.x, car.p.z, true);
+      if (r && r.dist < r.street.width / 2 + 6) this.street = r.street.name;
+      if (this.debug) this.updateDebug();
+    }
   }
 
   private updateDebug(): void {

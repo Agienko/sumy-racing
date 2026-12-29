@@ -2,16 +2,34 @@ export interface Vec3 { x: number; y: number; z: number }
 export interface Quat { x: number; y: number; z: number; w: number }
 export interface Pose { p: Vec3; q: Quat }
 
-export interface LevelBox { k: 'building' | 'curb'; c: [number, number, number]; h: [number, number, number]; id?: number }
+export interface Street { name: string | null; kind: string; width: number; lanes: number; oneway: boolean; pts: [number, number][] }
 
-/** Опис тестового полігону, який створює tools/blender/stage0.py */
+/** Ділянка міста: tools/map/build.mjs + tools/blender/stage1.py. Метри, x на схід, z на південь. */
 export interface Level {
-  boxes: LevelBox[];
-  /** x, y, z, масштаб, поворот */
+  attribution: string;
+  /** Межі їзди та межі видимого: x0, z0, x1, z1 */
+  play: [number, number, number, number];
+  view: [number, number, number, number];
+  /** Розмір клітинки, якими малюємо будинки */
+  cell: number;
+  /** Стіни: x0, z0, x1, z1, низ, верх */
+  walls: [number, number, number, number, number, number][];
+  /** Усе, що вище за дорогу: тротуари, газони, бордюри */
+  land: { v: number[]; i: number[] };
+  high: number;
+  /** x, z, масштаб, поворот, вид */
   trees: [number, number, number, number, number][];
-  lamps: [number, number, number][];
-  road: { halfWidth: number; y0: number; y1: number };
+  /** x, z, напрям, вид (0 вуличний, 1 парковий) */
+  lamps: [number, number, number, number][];
+  benches: [number, number, number][];
+  signals: [number, number, number][];
+  bollards: [number, number][];
+  /** x, z, напрям вулиці, ширина */
+  barriers: [number, number, number, number][];
+  altanka: [number, number, number, number];
+  streets: Street[];
   lightScale: number;
+  probe: { w: number; h: number; scale: number };
   toSun: [number, number, number];
 }
 

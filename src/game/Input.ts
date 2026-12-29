@@ -6,7 +6,7 @@ export class Input {
   private readonly pressed = new Set<string>();
 
   constructor() {
-    const used = /^(Key[WASDCR]|Arrow\w+|Space|F3)$/;
+    const used = /^(Key[WASDCR]|Arrow\w+|Space|F3|Escape)$/;
     window.addEventListener('keydown', (e) => {
       if (used.test(e.code) && !e.metaKey && !e.ctrlKey) e.preventDefault();
       if (!e.repeat) { this.down.add(e.code); this.pressed.add(e.code); }
@@ -23,6 +23,9 @@ export class Input {
   drive(): DriveInput {
     return { throttle: this.axis(['KeyW', 'ArrowUp'], ['KeyS', 'ArrowDown']), steer: this.axis(['KeyA', 'ArrowLeft'], ['KeyD', 'ArrowRight']), handbrake: this.down.has('Space') };
   }
+
+  /** Забути натискання, наприклад після паузи */
+  clear(): void { this.pressed.clear(); }
 
   /** true один раз на натискання */
   take(code: string): boolean { return this.pressed.delete(code); }

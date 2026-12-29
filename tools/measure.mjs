@@ -1,6 +1,6 @@
 /**
  * Вимірює гру в окремому вікні Chrome з чистим профілем (не чіпає твій профіль).
- *   node tools/measure.mjs <url> <тека для скриншотів> drive|parts|shots|keys [--uncapped]
+ *   node tools/measure.mjs <url> <тека для скриншотів> drive|parts|draws|shots|keys [--uncapped]
  */
 import { spawn } from 'node:child_process';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -30,26 +30,36 @@ try {
   const t0 = Date.now(); await send('Page.navigate', { url });
   for (let i = 0; i < 200 && !(await run('return !!window.__game && __game.frames.length>3')); i++) { await sleep(100); if (i === 199) throw new Error('Гра не запустилась: ' + (await run('return document.getElementById("status").textContent'))); }
   console.log(`завантаження ${Date.now() - t0} мс`); await sleep(1500);
-  const place = (x, z, yaw = 'Math.PI') => run(`__game.autopilot=()=>({throttle:0,steer:0,handbrake:false}); __game.vehicle.reset(${x},${z},${yaw}); __game.camera.snap(); await new Promise(r=>setTimeout(r,900))`);
+  const place = (x, z, yaw) => run(`__game.autopilot=()=>({throttle:0,steer:0,handbrake:false}); __game.paused=false; __game.place(${x},${z},${yaw}); await new Promise(r=>setTimeout(r,900))`);
+  // [назва, x, z, куди дивиться x, z, камера з салону]
+  const VIEWS = [['1-start', 92, -4, -1, 0], ['2-altanka', -12, 15.5, 0.72, -0.69], ['3-behind', 40, 55, -0.88, -0.47], ['4-cabin', 60, -8, -0.9, -0.4, 1], ['5-museum', 95, 58, -0.93, -0.36], ['6-tsum', -100, -58, -0.72, 0.69], ['7-petropavlivska', -112, -34, -0.7, 0.7], ['8-back', -60, -70, 0.87, 0.5]];
+  const START = ['92', '-4', 'Math.atan2(-1,0)'];
+  /** Їде сам: тримається правої смуги найближчої вулиці */
+  const PILOT = 'const g=__game;g.autopilot=()=>{const p=g.vehicle.pose().p,q=g.vehicle.pose().q,fx=2*(q.x*q.z+q.w*q.y),fz=1-2*(q.x*q.x+q.y*q.y),l=g.roads.lane(p.x+fx*13,p.z+fz*13,fx,fz);const a=Math.atan2(l.x-p.x,l.z-p.z)-Math.atan2(fx,fz),e=Math.atan2(Math.sin(a),Math.cos(a));return {throttle:g.vehicle.speed<14?0.8:0,steer:Math.max(-1,Math.min(1,e*2.6)),handbrake:false}};';
   if (mode === 'drive') {
-    await place(2, 122); console.log('стоїть', JSON.stringify(await run(`${FPS} const a=await fps(4); return {...a,...st()}`)));
-    console.log('їде  ', JSON.stringify(await run(`${FPS} __game.autopilot=()=>({throttle:1,steer:0,handbrake:false}); let mx=0; const iv=setInterval(()=>{mx=Math.max(mx,__renderer.stats().drawCalls)},400); const a=await fps(8); clearInterval(iv); return {...a,maxDraws:mx,z:+__game.vehicle.pose().p.z.toFixed(0)}`)));
+    await place(...START); console.log('стоїть', JSON.stringify(await run(`${FPS} const a=await fps(4); return {...a,...st()}`)));
+    console.log('їде  ', JSON.stringify(await run(`${FPS} ${PILOT} let mx=0; const iv=setInterval(()=>{mx=Math.max(mx,__renderer.stats().drawCalls)},400); const a=await fps(16); clearInterval(iv); const p=g.vehicle.pose().p; return {...a,maxDraws:mx,x:+p.x.toFixed(0),z:+p.z.toFixed(0)}`)));
   } else if (mode === 'parts') {
-    await place(2, 122); const all = { reflections: true, bloom: true, shadows: true, lod: true };
+    await place(...START); const all = { reflections: true, bloom: true, shadows: true, lod: true };
     for (const [n, q] of [['усе', {}], ['без відбиттів', { reflections: false }], ['без bloom', { bloom: false }], ['без тіней', { shadows: false }], ['без LOD', { lod: false }], ['усе ще раз', {}]])
       console.log(n.padEnd(15), JSON.stringify(await run(`${FPS} __renderer.setQuality(${JSON.stringify({ ...all, ...q })}); await new Promise(r=>setTimeout(r,1200)); const a=await fps(3); const s=st(); return {fps:a.fps,cpuMs:a.cpuMs,draws:s.draws,canvas:s.canvas}`)));
+  } else if (mode === 'draws') {   // з чого складаються виклики малювання
+    await place(...START);
+    console.log(await run(`const snap=__renderer.debugger.capture(),o={},by=new Map(),walk=(n,path)=>{by.set(n.uid,[n,path]);for(const c of n.children)walk(c,path+'/'+(c.label||''))};walk(__renderer.view.root,'');
+      for(const b of snap.batches)for(const p of b.passes)for(const d of p.draws){const [n,path]=by.get(d.sourceMeshIds[0])??[null,'?'];const what=!n?'?':/_hi/.test(path)?'місто зблизька':/_lo/.test(path)?'місто здалеку':n.castShadow?'машина':path.split('/').length>3?'земля, альтанка':'дерева, ліхтарі';const k=p.name.padEnd(12)+what;(o[k]??={n:0,mats:{}}).n++;const m=n?.material?.label||n?.material?.uid;o[k].mats[m]=(o[k].mats[m]??0)+1}
+      return Object.entries(o).map(([k,v])=>k+' '+v.n+' '+JSON.stringify(v.mats)).join('\\n')`));
   } else if (mode === 'keys') {   // справжні натискання клавіш
     const key = (type, code) => send('Input.dispatchKeyEvent', { type, code, key: code }), hold = async (codes, ms) => { for (const c of codes) await key('keyDown', c); await sleep(ms); for (const c of codes) await key('keyUp', c); };
     const st = () => run('const v=__game.vehicle,p=v.pose().p;return {kmh:+(v.speed*3.6).toFixed(0),x:+p.x.toFixed(1),z:+p.z.toFixed(1),cabin:__game.camera.cabin,debug:__game.debug}');
     const say = async (n) => console.log(n.padEnd(14), JSON.stringify(await st()));
     await say('старт'); await hold(['KeyW'], 2500); await say('W 2.5 с'); await hold(['KeyW', 'KeyA'], 500); await say('W+A 0.5 с'); await hold(['Space'], 2500); await say('пробіл 2.5 с');
-    await hold(['KeyR'], 60); await sleep(300); await say('R'); await hold(['ArrowDown'], 1800); await say('стрілка вниз'); await hold(['KeyC'], 60); await hold(['F3'], 60); await sleep(200); await say('C, F3');
-  } else {
-    await shot('1-start'); await place(-2, 60); await shot('2-street');
-    await run(`__game.vehicle.reset(0,96,Math.PI);__game.camera.snap();__game.autopilot=(()=>{let s=null;return t=>{s??=t;const d=t-s;return d<2.6?{throttle:1,steer:0,handbrake:false}:{throttle:0,steer:1,handbrake:true}}})(); await new Promise(r=>setTimeout(r,3500))`); await shot('3-drift');
-    await place(2, 100); await run('__game.camera.cabin=true; __game.debug=true; await new Promise(r=>setTimeout(r,1300))'); await shot('4-cabin-f3'); await run('__game.camera.cabin=false; __game.debug=false');
-    await place(12, 171); await shot('5-crates'); await run(`__game.autopilot=()=>({throttle:1,steer:0,handbrake:false}); await new Promise(r=>setTimeout(r,2300))`); await shot('6-crash');
-    await place(0, 100, 'Math.PI/2+.5'); await shot('7-side');
+    await hold(['KeyR'], 60); await sleep(300); await say('R'); await hold(['ArrowDown'], 1800); await say('стрілка вниз'); await hold(['KeyC'], 60); await hold(['F3'], 60); await sleep(200); await say('C, F3'); await shot('keys-cabin-f3');
+    await hold(['Escape'], 60); await sleep(200); const paused = await run('return __game.paused'); await shot('keys-pause'); await hold(['Escape'], 60); await sleep(200); console.log('Esc двічі'.padEnd(14), JSON.stringify([paused, await run('return __game.paused')]));
+  } else if (mode.startsWith('eye=')) {   // вільна камера: eye=назва:x,y,z:x,y,z/назва:...
+    for (const v of mode.slice(4).split('/')) { const [n, a, b] = v.split(':'), p = (t) => { const [x, y, z] = t.split(',').map(Number); return JSON.stringify({ x, y, z }); }; await run(`__game.autopilot=()=>({throttle:0,steer:0,handbrake:true}); __game.camera.update=()=>({eye:${p(a)},target:${p(b)},fov:50}); await new Promise(r=>setTimeout(r,900))`); await shot(n); }
+  } else {   // shots або shots=2,4
+    const pick = mode.split('=')[1]?.split(',');
+    for (const [n, x, z, dx, dz, cab] of VIEWS) { if (pick && !pick.includes(n[0])) continue; await run(`__game.camera.cabin=${!!cab}`); await place(x, z, `Math.atan2(${dx},${dz})`); await shot(n); }
   }
 } catch (e) { console.log('ПОМИЛКА', e.message); process.exitCode = 1; } finally {
   console.log(errors.length ? `консоль: ${errors.length}\n${[...new Set(errors)].slice(0, 8).join('\n')}` : 'консоль чиста');
