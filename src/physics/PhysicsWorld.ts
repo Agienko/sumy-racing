@@ -5,6 +5,9 @@ import type { Surface } from '../core/damage.ts';
 import type { Level, Vec3 } from '../core/types.ts';
 
 export const STEP = 1 / 60;
+/** Хто з ким стикається: старші 16 біт = хто я, молодші = з ким. Керовані машини потоку не чіпають землі та одна одної. */
+const kind = (me: number, hits: number): number => ((me << 16) | hits) >>> 0;
+export const GROUP = { player: kind(1, 0xffff), driven: kind(2, 1 | 4 | 8), wreck: kind(4, 0xffff), debris: kind(8, 0xffff), fixed: kind(16, 0xffff) } as const;
 
 /** Світ Rapier: земля, стіни будинків, стовпи. Рухомі тіла додають інші модулі. */
 export class PhysicsWorld {
@@ -22,7 +25,7 @@ export class PhysicsWorld {
     this.world = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
     this.world.timestep = STEP;
     const land = (this.terrain = new Terrain(level.terrain)), top = (x: number, z: number) => land.height(x, z) + level.high;
-    const fixed = (d: RAPIER.ColliderDesc, x: number, y: number, z: number, friction = 0.4, surface: Surface = 'stone') => { const c = this.world.createCollider(d.setTranslation(x, y, z).setFriction(friction)); this.surfaces.set(c.handle, surface); return c; };
+    const fixed = (d: RAPIER.ColliderDesc, x: number, y: number, z: number, friction = 0.4, surface: Surface = 'stone') => { const c = this.world.createCollider(d.setTranslation(x, y, z).setFriction(friction).setCollisionGroups(GROUP.fixed)); this.surfaces.set(c.handle, surface); return c; };
     const pole = (x: number, z: number, r: number, h: number, surface: Surface = 'metal') => fixed(RAPIER.ColliderDesc.cylinder(h / 2, r), x, top(x, z) + h / 2, z, 0.4, surface);
     const [x0, z0, x1, z1] = level.play;
     const ground = land.mesh([x0 - 12, z0 - 12, x1 + 12, z1 + 12]);
@@ -36,6 +39,7 @@ export class PhysicsWorld {
     for (const [x, z, s] of level.trees) if (x > x0 && x < x1 && z > z0 && z < z1) pole(x, z, 0.24 * s, 3, 'wood');
     for (const [x, z, , kind] of level.lamps) pole(x, z, 0.13, kind ? 3.6 : 8);
     for (const [x, z] of level.signals) pole(x, z, 0.1, 3.5);
+    for (const [x, z] of level.signs ?? []) pole(x, z, 0.06, 2.75);
     for (const [x, z] of level.bollards) pole(x, z, 0.13, 0.86);
     for (const [x, z, a] of level.benches) fixed(RAPIER.ColliderDesc.cuboid(0.28, 0.42, 0.9).setRotation(axisAngle(0, 1, 0, a)), x, top(x, z) + 0.42, z, 0.4, 'wood');
     // Альтанка: восьмикутний цоколь і сходи як пандус
@@ -51,6 +55,8 @@ export class PhysicsWorld {
 
   /** З чого зроблено нерухомий предмет; рухоме = уламки */
   surface(collider: number): Surface { return this.surfaces.get(collider) ?? 'debris'; }
+
+  name(collider: number, surface: Surface | null): void { if (surface) this.surfaces.set(collider, surface); else this.surfaces.delete(collider); }
 
   /** Яку частку шляху видно до першої стіни будинку, 0..1. Щоб камера не ховалася за будинок. */
   clearTo(from: Vec3, to: Vec3): number {

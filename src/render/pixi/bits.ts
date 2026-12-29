@@ -61,15 +61,15 @@ export const bakedBit: ShaderBit = {
 export const wetBit: ShaderBit = {
   name: 'sumyWet',
   textures: ['puddles', 'mirror'],
-  bindings: { material: { wetness: 'f32', puddleBias: 'f32', mirrorOn: 'f32', mirrorPlane: 'vec4<f32>' } },
+  bindings: { material: { wetness: 'f32', puddleBias: 'f32', mirrorOn: 'f32', shine: 'f32', mirrorPlane: 'vec4<f32>' } },
   gpu: {
     fragment: {
       material: /* wgsl */ `
   let slopeN = normalize(input.vNormal);   // нахил дороги: на схилі вода стікає, калюж менше
   let puddle = smoothstep(0.50, 0.60, samplePuddles(input.vPosition.xz / 13.0).r * 0.75 + samplePuddles(input.vPosition.zx / 47.0).r * 0.25 + material.puddleBias - 0.16 * smoothstep(0.02, 0.08, length(slopeN.xz))) * material.wetness;
   normal = normalize(mix(normal, slopeN, puddle * 0.97));
-  roughness = mix(0.42, 0.06, puddle);
-  albedo *= mix(0.8, 0.45, puddle);
+  roughness = mix(mix(0.62, 0.42, material.shine), mix(0.2, 0.06, material.shine), puddle);
+  albedo *= mix(0.86, 0.5, puddle);
 `,
       lobePostLighting: /* wgsl */ `{
     // відбитий промінь від справжнього схилу: беремо точку за 25 м на ньому й шукаємо, де вона в дзеркалі
@@ -84,7 +84,7 @@ export const wetBit: ShaderBit = {
       refl += sampleMirrorDirect(muv + vec2<f32>(o * blur * 0.2, o * blur * 2.0)).rgb / 6.0;
     }
     let fr = 0.03 + 0.97 * pow(1.0 - max(dot(normal, viewDir), 0.0), 5.0);
-    finalColor += refl * fr * mix(0.42, 1.0, puddle) * material.mirrorOn;
+    finalColor += refl * fr * mix(0.42, 1.0, puddle) * material.shine * material.mirrorOn;
   }`,
     },
   },
@@ -94,8 +94,8 @@ export const wetBit: ShaderBit = {
   vec3 slopeN = normalize(vNormal);   // нахил дороги: на схилі вода стікає, калюж менше
   float puddle = smoothstep(0.50, 0.60, samplePuddles(vPosition.xz / 13.0).r * 0.75 + samplePuddles(vPosition.zx / 47.0).r * 0.25 + material.puddleBias - 0.16 * smoothstep(0.02, 0.08, length(slopeN.xz))) * material.wetness;
   normal = normalize(mix(normal, slopeN, puddle * 0.97));
-  roughness = mix(0.42, 0.06, puddle);
-  albedo *= mix(0.8, 0.45, puddle);
+  roughness = mix(mix(0.62, 0.42, material.shine), mix(0.2, 0.06, material.shine), puddle);
+  albedo *= mix(0.86, 0.5, puddle);
 `,
       lobePostLighting: /* glsl */ `{
     vec3 hitP = vPosition + reflect(-viewDir, slopeN) * 25.0;
@@ -109,7 +109,7 @@ export const wetBit: ShaderBit = {
       refl += sampleMirrorDirect(muv + vec2(o * blur * 0.2, o * blur * 2.0)).rgb / 6.0;
     }
     float fr = 0.03 + 0.97 * pow(1.0 - max(dot(normal, viewDir), 0.0), 5.0);
-    finalColor += refl * fr * mix(0.42, 1.0, puddle) * material.mirrorOn;
+    finalColor += refl * fr * mix(0.42, 1.0, puddle) * material.shine * material.mirrorOn;
   }`,
     },
   },
@@ -139,4 +139,27 @@ export const probeBit: ShaderBit = {
   bindings: { material: { probeBox: 'vec4<f32>', reliefBox: 'vec4<f32>', toSun: 'vec4<f32>', probeScale: 'f32', probeSun: 'f32', sunVis: 'f32', leaf: 'f32' } },
   gpu: { fragment: probeCode('input.', 'sampleProbe', 'sampleRelief', 'let', 'let', 'vec3<f32>') },
   gl: { fragment: probeCode('', 'sampleProbe', 'sampleRelief', 'float', 'vec4', 'vec3') },
+};
+
+/**
+ * Машини потоку: один матеріал на всі. Зону (фарба, скло, фари, ліхтарі) задає UV.x, порядок ZONES у tools/blender/traffic.py.
+ * instance.paint = колір, instance.lamps = гальма, лівий і правий поворотник.
+ */
+const trafficCode = (uv: string, v3: string, let_: string) => `{
+    ${let_ === 'let' ? 'let' : 'int'} zone = ${let_ === 'let' ? 'i32' : 'int'}(${uv}.x * 16.0);
+    if (zone == 0) { albedo = instance.paint.rgb; metallic = 0.25; roughness = 0.3; }
+    else if (zone == 1) { albedo = ${v3}(0.012, 0.016, 0.018); roughness = 0.05; }
+    else if (zone == 2) { albedo = ${v3}(0.014); roughness = 0.75; }
+    else if (zone == 3) { albedo = ${v3}(0.30, 0.31, 0.33); metallic = 0.8; roughness = 0.35; }
+    else if (zone == 4) { albedo = ${v3}(0.8); roughness = 0.15; emissive += ${v3}(3.4, 2.75, 1.75); }
+    else if (zone == 5) { albedo = ${v3}(0.20, 0.004, 0.003); roughness = 0.2; emissive += ${v3}(1.0, 0.02, 0.01) * mix(0.35, 3.6, instance.lamps.x); }
+    else if (zone == 6 || zone == 7) { albedo = ${v3}(0.42, 0.11, 0.005); roughness = 0.2; emissive += ${v3}(4.2, 1.35, 0.06) * (zone == 6 ? instance.lamps.y : instance.lamps.z); }
+    else if (zone == 8) { albedo = ${v3}(0.7); roughness = 0.5; }
+    else { albedo = ${v3}(0.6); metallic = 0.95; roughness = 0.15; }
+  }`;
+export const trafficBit: ShaderBit = {
+  name: 'sumyTraffic',
+  bindings: { instance: { paint: 'vec4<f32>', lamps: 'vec4<f32>' } },
+  gpu: { fragment: { material: trafficCode('input.vUV', 'vec3<f32>', 'let').replace('(zone == 6 ? instance.lamps.y : instance.lamps.z)', 'select(instance.lamps.z, instance.lamps.y, zone == 6)') } },
+  gl: { fragment: { material: trafficCode('vUV', 'vec3', 'int') } },
 };

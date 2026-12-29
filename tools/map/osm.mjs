@@ -11,7 +11,7 @@ export function readOsm(root, origin) {
     for (const t of body.matchAll(/<tag k="([^"]*)" v="([^"]*)"/g)) tags[t[1]] = t[2];
     if (kind === 'node') nodes.set(id, { id, tags, p: [(attr(head, 'lon') - origin.lon) * kx, (attr(head, 'lat') - origin.lat) * ky] });
     else if (kind === 'way') ways.set(id, { id, tags, refs: [...body.matchAll(/<nd ref="(\d+)"/g)].map((r) => r[1]) });
-    else rels.push({ id, tags, members: [...body.matchAll(/<member type="way" ref="(\d+)" role="([^"]*)"/g)].map((r) => ({ ref: r[1], role: r[2] })) });
+    else rels.push({ id, tags, members: [...body.matchAll(/<member type="way" ref="(\d+)" role="([^"]*)"/g)].map((r) => ({ ref: r[1], role: r[2] })), via: body.match(/<member type="node" ref="(\d+)" role="via"/)?.[1] });
   }
   for (const w of ways.values()) { w.pts = w.refs.filter((r) => nodes.has(r)).map((r) => nodes.get(r).p); w.closed = w.refs.length > 3 && w.refs[0] === w.refs.at(-1) && w.pts.length === w.refs.length; }
   const b = xml.match(/<bounds minlat="([^"]+)" minlon="([^"]+)" maxlat="([^"]+)" maxlon="([^"]+)"/).slice(1).map(Number);

@@ -1,8 +1,11 @@
-import type { DamageFrame } from '../core/damage.ts';
+import type { DamageFrame, Dent } from '../core/damage.ts';
 import type { Level, Pose, Vec3 } from '../core/types.ts';
 
 /** Межа між грою та рушієм. Гра знає лише цей файл, тому Pixi можна замінити на Three.js. */
 export interface CameraState { eye: Vec3; target: Vec3; fov: number }
+
+/** Машина потоку. pose: нуль на дорозі, ніс уздовж +z */
+export interface TrafficFrame { id: number; model: number; paint: number; pose: Pose; spin: number; steer: number; braking: boolean; /** -1 праворуч, 0, 1 ліворуч, 2 аварійка */ blink: number }
 
 export interface FrameState {
   dt: number;
@@ -15,6 +18,11 @@ export interface FrameState {
   braking: boolean;
   speedKmh: number;
   damage: DamageFrame;
+  traffic: readonly TrafficFrame[];
+  /** Нові вм'ятини на машинах потоку */
+  trafficDents: readonly { id: number; dent: Dent }[];
+  /** Стан світлофорів: 0 червоний, 1 червоний із жовтим, 2 зелений, 3 жовтий */
+  signals: readonly number[];
   street: string | null;
   paused: boolean;
   /** Рядки для F3; null = сховано */

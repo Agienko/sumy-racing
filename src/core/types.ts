@@ -26,7 +26,10 @@ export interface Level {
   /** x, z, напрям, вид (0 вуличний, 1 парковий) */
   lamps: [number, number, number, number][];
   benches: [number, number, number][];
-  signals: [number, number, number][];
+  /** x, z, куди дивиться, номер сигналу */
+  signals: [number, number, number, number][];
+  /** Знаки «в'їзд заборонено» на межі зони: x, z, куди дивиться */
+  signs?: [number, number, number][];
   bollards: [number, number][];
   /** x, z, напрям вулиці, ширина */
   barriers: [number, number, number, number][];

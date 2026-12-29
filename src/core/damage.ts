@@ -12,6 +12,8 @@ export type Surface = 'stone' | 'metal' | 'wood' | 'ground' | 'debris';
 /** Один дотик кузова за крок фізики. Координати світу. */
 export interface Contact {
   surface: Surface;
+  /** Колайдер, об який ударились */
+  other: number;
   p: Vec3;
   /** Напрям усередину машини */
   n: Vec3;

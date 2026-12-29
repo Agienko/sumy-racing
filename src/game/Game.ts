@@ -4,7 +4,12 @@ import { PhysicsWorld, STEP } from '../physics/PhysicsWorld.ts';
 import { Debris } from '../physics/Debris.ts';
 import { Vehicle } from '../physics/Vehicle.ts';
 import type { DriveInput } from '../physics/Vehicle.ts';
-import type { GameRenderer } from '../render/api.ts';
+import { TrafficBodies } from '../physics/TrafficBodies.ts';
+import { Traffic } from '../traffic/Traffic.ts';
+import type { Player } from '../traffic/Traffic.ts';
+import type { TrafficData } from '../traffic/Network.ts';
+import { VEHICLE } from '../config/vehicle.ts';
+import type { CameraState, GameRenderer } from '../render/api.ts';
 import { CameraRig } from './CameraRig.ts';
 import { Damage } from './Damage.ts';
 import { Input } from './Input.ts';
@@ -17,7 +22,11 @@ const START = { x: 92, z: 2, dx: -1, dz: 0 };
 export class Game {
   readonly vehicle: Vehicle;
   readonly damage: Damage;
+  readonly traffic: Traffic;
+  readonly bodies: TrafficBodies;
   private readonly debris: Debris;
+  private readonly me: Player = { x: 0, z: 0, ux: 1, uz: 0, hl: VEHICLE.bodyHalf.z, hw: VEHICLE.bodyHalf.x, v: 0, still: 0 };
+  private eye: CameraState | null = null;
   readonly camera = new CameraRig();
   readonly roads: Roads;
   /** Для автоматичних перевірок: замінює клавіатуру */
@@ -31,14 +40,33 @@ export class Game {
   readonly frames: number[] = []; readonly cpu: number[] = [];
   private readonly physics: PhysicsWorld; private readonly renderer: GameRenderer;
 
-  constructor(level: Level, physics: PhysicsWorld, renderer: GameRenderer) {
+  constructor(level: Level, traffic: TrafficData, physics: PhysicsWorld, renderer: GameRenderer) {
     this.physics = physics; this.renderer = renderer; this.roads = new Roads(level);
     const s = this.roads.lane(START.x, START.z, START.dx, START.dz) ?? { x: 0, z: 0, yaw: 0 };
     this.vehicle = new Vehicle(physics, Vehicle.stand(physics, s.x, s.z, s.yaw));
     this.debris = new Debris(physics);
     this.damage = new Damage(this.debris);
     this.prev = this.next = this.vehicle.pose();
+    this.traffic = new Traffic(traffic, physics.terrain);
+    this.bodies = new TrafficBodies(physics, this.traffic);
+    this.traffic.fill(this.player(0));
   }
+
+  /** Гравець очима інших водіїв */
+  private player(dt: number): Player {
+    const { p, q } = this.next, f = rotate(q, { x: 0, y: 0, z: 1 }), l = Math.hypot(f.x, f.z) || 1, v = this.vehicle.body.linvel(), m = this.me;
+    m.x = p.x; m.z = p.z; m.ux = f.x / l; m.uz = f.z / l; m.v = v.x * m.ux + v.z * m.uz;
+    m.still = Math.hypot(v.x, v.z) < 0.6 ? m.still + dt : 0;
+    return m;
+  }
+
+  /** Чи видно точку вулиці з камери */
+  private readonly seen = (x: number, z: number): boolean => {
+    const c = this.eye;
+    if (!c) return false;
+    const dx = x - c.eye.x, dz = z - c.eye.z, d = Math.hypot(dx, dz), fx = c.target.x - c.eye.x, fz = c.target.z - c.eye.z, a = Math.abs(Math.atan2(dx * fz - dz * fx, dx * fx + dz * fz)), half = Math.atan(Math.tan((c.fov * Math.PI) / 360) * 2.2);
+    return a < half + 6 / d && this.physics.clearTo(c.eye, { x, y: this.physics.terrain.height(x, z) + 1.2, z }) === 1;
+  };
 
   /** R: на найближчу вулицю, у свою смугу, носом у той бік, куди їхали */
   recover(): void {
@@ -48,6 +76,7 @@ export class Game {
 
   place(x: number, z: number, yaw: number): void {
     this.vehicle.reset(x, z, yaw);
+    this.traffic.clear(x, z, 9);
     this.prev = this.next = this.vehicle.pose();
     this.camera.snap();
   }
@@ -65,17 +94,26 @@ export class Game {
     if (!this.paused) this.acc += dt;
     while (this.acc >= STEP) {
       this.acc -= STEP;
+      const me = this.player(STEP);
+      this.traffic.step(STEP, me, this.seen);
+      this.bodies.before(me);
       v.update(drive);
       this.physics.step();
       this.prev = this.next;
       this.next = v.pose();
       this.debris.step();
-      this.damage.apply(v.touches(), this.next, v.body);
+      const touches = v.touches();
+      this.damage.apply(touches, this.next, v.body);
+      this.bodies.hit(touches, VEHICLE.mass);
+      this.bodies.after();
     }
-    const car = mixPose(this.prev, this.next, this.acc / STEP);
+    const t = this.acc / STEP, car = mixPose(this.prev, this.next, t);
+    this.eye = this.camera.update(car, v.body.linvel(), this.paused ? 0 : dt, (a, b) => this.physics.clearTo(a, b), (x, z) => this.physics.terrain.height(x, z));
     this.renderer.render({
-      dt: this.paused ? 0 : dt, camera: this.camera.update(car, v.body.linvel(), this.paused ? 0 : dt, (a, b) => this.physics.clearTo(a, b), (x, z) => this.physics.terrain.height(x, z)), cabin: this.camera.cabin, car, wheels: [0, 1, 2, 3].map((i) => v.wheel(i)), steer: v.steer,
-      braking: drive.handbrake || (drive.throttle < 0 && v.speed > 0.5), speedKmh: Math.abs(v.speed) * 3.6, damage: this.damage.frame(this.acc / STEP), street: this.street, paused: this.paused, debug: this.debug ? this.lines : null,
+      dt: this.paused ? 0 : dt, camera: this.eye, cabin: this.camera.cabin, car, wheels: [0, 1, 2, 3].map((i) => v.wheel(i)), steer: v.steer,
+      braking: drive.handbrake || (drive.throttle < 0 && v.speed > 0.5), speedKmh: Math.abs(v.speed) * 3.6, damage: this.damage.frame(t),
+      traffic: this.traffic.cars.map((c) => ({ id: c.id, model: c.model, paint: c.paint, pose: mixPose(c.last, c.pose, t), spin: c.spin, steer: c.steer, braking: c.mode !== 'drive' || c.accel < -0.7 || c.v < 0.15, blink: this.traffic.blink(c) })),
+      trafficDents: this.bodies.takeDents(), signals: this.traffic.signals.state, street: this.street, paused: this.paused, debug: this.debug ? this.lines : null,
     });
     this.cpu.push(performance.now() - start);
     this.frames.push(ms);
@@ -92,7 +130,7 @@ export class Game {
     const s = this.renderer.stats(), last = this.frames.slice(-60), avg = last.reduce((a, b) => a + b, 0) / last.length, cpu = this.cpu.slice(-60);
     this.lines = [
       `FPS ${(1000 / avg).toFixed(0)}  найдовший кадр ${Math.max(...last).toFixed(1)} мс`, `процесор ${(cpu.reduce((a, b) => a + b, 0) / cpu.length).toFixed(1)} мс на кадр`,
-      `виклики малювання ${s.drawCalls}`, ...Object.entries(s.byPass).map(([k, n]) => `  ${k}: ${n}`), `об'єкти ${s.meshes}`, `${s.backend} ${s.width}x${s.height}`,
+      `виклики малювання ${s.drawCalls}`, ...Object.entries(s.byPass).map(([k, n]) => `  ${k}: ${n}`), `об'єкти ${s.meshes}`, `машини ${this.traffic.cars.length}, з фізикою ${this.bodies.count}`, `${s.backend} ${s.width}x${s.height}`,
     ];
   }
 }

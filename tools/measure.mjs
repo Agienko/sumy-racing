@@ -1,6 +1,6 @@
 /**
  * Вимірює гру в окремому вікні Chrome з чистим профілем (не чіпає твій профіль).
- *   node tools/measure.mjs <url> <тека для скриншотів> drive|parts|draws|shots|crash|keys [--uncapped]
+ *   node tools/measure.mjs <url> <тека для скриншотів> drive|parts|draws|shots|crash|traffic|keys [--uncapped]
  */
 import { spawn } from 'node:child_process';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -68,6 +68,19 @@ const CASES = [['front-30', 30, 0, 1, 3.0, 1.7, 4.6], ['front-80', 80, 0, 0.14, 
         ${after < 1 ? 'g.paused=true;' : pole ? '' : 'g.place(100,-6,-1.2); await new Promise(r=>setTimeout(r,700));'} return JSON.stringify({parts:g.damage.parts.join(''),glass:g.damage.glass.join(''),lamps:g.damage.lamps.map(Number).join(''),health:+g.damage.health.toFixed(2),maxFrame:+Math.max(...g.frames).toFixed(1),maxCpu:+Math.max(...g.cpu).toFixed(1),draws:__renderer.stats().drawCalls})`);
       console.log(n.padEnd(15), info); if (after < 1) await run('__renderer.hud.visible=false; await new Promise(r=>setTimeout(r,60))'); await shot('crash-' + n);
     }
+  } else if (mode === 'traffic') {   // потік: світлофор, машини зблизька, аварія, об'їзд
+    const cam = (code) => run(`const g=__game;g.camera.update=(car)=>{${code}}`), wait = (cond, sec) => run(`const t0=performance.now();const g=__game;while(performance.now()-t0<${sec * 1000}){const r=(()=>{${cond}})();if(r)return r;await new Promise(r=>setTimeout(r,60))}return null`), hud = (on) => run(`__renderer.hud.visible=${on}`);
+    await hud(false);
+    // черга на червоний біля найближчого світлофора
+    console.log('світлофор', await wait(`const S=g.traffic,D=S.net.paths;const c=S.cars.filter(c=>c.v<.3&&D[c.path].sig!==undefined&&S.signals.state[D[c.path].sig]===0&&D[c.path].stop-c.s-c.hl<2.5&&Math.hypot(c.x,c.z)<230)[0];if(!c)return 0;const h=g.physics.terrain.height(c.x,c.z);g.camera.update=()=>({eye:{x:c.x-c.ux*9+c.uz*3.2,y:h+2.4,z:c.z-c.uz*9-c.ux*3.2},target:{x:c.x+c.ux*8,y:h+1.7,z:c.z+c.uz*8},fov:55});return 'стоїть машина '+c.id+' на x='+c.x.toFixed(0)+' z='+c.z.toFixed(0)`, 40));
+    await sleep(250); await shot('t1-red');
+    for (const [n, a, b, y] of [['t2-front', 5.2, 2.6, 1.3], ['t3-rear', -5.4, -2.4, 1.5]]) { console.log(n, await wait(`const c=g.traffic.cars.filter(c=>c.v>4&&c.mode==='drive'&&Math.hypot(c.x,c.z)<170&&!g.used?.has(c.id))[0];if(!c)return 0;(g.used??=new Set()).add(c.id);g.camera.update=()=>{const h=c.pose.p.y;return{eye:{x:c.x+c.ux*${a}+c.uz*${b},y:h+${y},z:c.z+c.uz*${a}-c.ux*${b}},target:{x:c.x,y:h+.7,z:c.z},fov:48}};return 'модель '+c.model+', '+(c.v*3.6).toFixed(0)+' км/год'`, 10)); await sleep(500); await shot(n); }
+    // аварія: 50 км/год у зад машині попереду
+    console.log('аварія', await wait(`const c=g.traffic.cars.filter(c=>{const p=g.traffic.net.paths[c.path];const N=g.traffic.net,A=N.at(c.path,c.s-14,{x:0,z:0,ux:0,uz:0}),B=N.at(c.path,c.s+25,{x:0,z:0,ux:0,uz:0});return A.ux*c.ux+A.uz*c.uz>.9995&&B.ux*c.ux+B.uz*c.uz>.9995&&!p.junction&&c.v>5&&c.v<11&&c.s>22&&g.traffic.net.len[c.path]-c.s>30&&Math.abs(c.x)<150&&Math.abs(c.z)<150&&!g.traffic.cars.some(o=>o!==c&&Math.hypot(o.x-c.x,o.z-c.z)<22)})[0];if(!c)return 0;const yaw=Math.atan2(c.ux,c.uz);g.autopilot=()=>({throttle:0,steer:0,handbrake:false});g.place(c.x-c.ux*12,c.z-c.uz*12,yaw);const v=c.v+13;g.vehicle.body.setLinvel({x:c.ux*v,y:0,z:c.uz*v},true);g.victim=c;const X=c.uz,Z=-c.ux,U=c.ux,W=c.uz;g.camera.update=()=>{const x=c.x,z=c.z,h=c.pose.p.y;return{eye:{x:x-U*3.2+X*5.4,y:h+2.1,z:z-W*3.2+Z*5.4},target:{x:x-U*1.6,y:h+.6,z:z-W*1.6},fov:52}};return 'гравець '+(v*3.6).toFixed(0)+', машина '+(c.v*3.6).toFixed(0)+' км/год'`, 25));
+    await wait(`return g.victim.mode!=='drive'`, 4); await sleep(120); await shot('t4-hit'); await sleep(2600); console.log('після', await run(`const c=__game.victim;return c.mode+', удар '+c.hitPower.toFixed(1)+' м/с, стан гравця '+__game.damage.health.toFixed(2)`)); await shot('t5-after');
+    // затор і об'їзд: гравець лишається стояти, дивимось згори
+    await run(`const g=__game;g.autopilot=()=>({throttle:0,steer:0,handbrake:true});const c=g.victim;const U=c.ux,W=c.uz;g.camera.update=()=>({eye:{x:c.x-U*24+W*9,y:c.pose.p.y+13,z:c.z-W*24-U*9},target:{x:c.x-U*2,y:c.pose.p.y,z:c.z-W*2},fov:55});g.near=new Map()`);
+    console.log("об'їзд", await wait(`const v=g.victim;for(const c of g.traffic.cars)if(c!==v&&c.mode==='drive'&&Math.hypot(c.x-v.x,c.z-v.z)<7&&c.v>1)return 'машина '+c.id+' минає аварію, зсув '+c.off.toFixed(1)+' м'`, 30)); await shot('t6-bypass'); await hud(true);
   } else if (mode === 'keys') {   // справжні натискання клавіш
     const key = (type, code) => send('Input.dispatchKeyEvent', { type, code, key: code }), hold = async (codes, ms) => { for (const c of codes) await key('keyDown', c); await sleep(ms); for (const c of codes) await key('keyUp', c); };
     const st = () => run('const v=__game.vehicle,p=v.pose().p;return {kmh:+(v.speed*3.6).toFixed(0),x:+p.x.toFixed(1),z:+p.z.toFixed(1),cabin:__game.camera.cabin,debug:__game.debug}');

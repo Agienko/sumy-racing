@@ -3,7 +3,7 @@ import { VEHICLE as V } from '../config/vehicle.ts';
 import { approach, axisAngle, mul, rotate } from '../core/types.ts';
 import type { Contact } from '../core/damage.ts';
 import type { Pose, Quat, Vec3 } from '../core/types.ts';
-import { STEP } from './PhysicsWorld.ts';
+import { GROUP, STEP } from './PhysicsWorld.ts';
 import type { PhysicsWorld } from './PhysicsWorld.ts';
 
 export interface DriveInput { throttle: number; steer: number; handbrake: boolean }
@@ -25,7 +25,7 @@ export class Vehicle {
     const w = physics.world;
     this.body = w.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(spawn.p.x, spawn.p.y, spawn.p.z).setRotation(spawn.q).setCanSleep(false).setCcdEnabled(true)
       .setAngularDamping(0.35).setAdditionalMassProperties(V.mass, V.centerOfMass, V.inertia, { x: 0, y: 0, z: 0, w: 1 }));
-    const add = (h: Vec3, o: Vec3) => w.createCollider(RAPIER.ColliderDesc.roundCuboid(h.x - 0.08, h.y - 0.08, h.z - 0.08, 0.08).setTranslation(o.x, o.y, o.z).setDensity(0).setFriction(0.25).setRestitution(0.12), this.body);
+    const add = (h: Vec3, o: Vec3) => w.createCollider(RAPIER.ColliderDesc.roundCuboid(h.x - 0.08, h.y - 0.08, h.z - 0.08, 0.08).setTranslation(o.x, o.y, o.z).setDensity(0).setFriction(0.25).setRestitution(0.12).setCollisionGroups(GROUP.player), this.body);
     add(V.bodyHalf, V.bodyOffset);
     add(V.cabinHalf, V.cabinOffset);
 
@@ -102,7 +102,7 @@ export class Vehicle {
   touches(): Contact[] {
     const out: Contact[] = [], w = this.physics.world, com = this.body.worldCom(), lin = this.body.linvel(), ang = this.body.angvel();
     const at = (v: Vec3, a: Vec3, p: Vec3): Vec3 => { const x = p.x - com.x, y = p.y - com.y, z = p.z - com.z; return { x: v.x + a.y * z - a.z * y, y: v.y + a.z * x - a.x * z, z: v.z + a.x * y - a.y * x }; };
-    const add = (surface: Contact['surface'], pts: Vec3[], r: Vec3, limit: number) => {
+    const add = (surface: Contact['surface'], other: number, pts: Vec3[], r: Vec3, limit: number) => {
       const p = { x: 0, y: 0, z: 0 }, count = pts.length;
       for (const q of pts) { p.x += q.x / count; p.y += q.y / count; p.z += q.z / count; }
       const side = r.x * (com.x - p.x) + r.y * (com.y - p.y) + r.z * (com.z - p.z) < 0 ? -1 : 1, n = { x: r.x * side, y: r.y * side, z: r.z * side };
@@ -111,7 +111,7 @@ export class Vehicle {
       const dv = Math.max(0, Math.min(limit, dot));
       const h = Math.hypot(n.x, n.z) || 1, tx = -n.z / h, tz = n.x / h; let lo = 0, hi = 0, dn = 0, up = 0;
       for (const q of pts) { const u = (q.x - p.x) * tx + (q.z - p.z) * tz, v = q.y - p.y; lo = Math.min(lo, u); hi = Math.max(hi, u); dn = Math.min(dn, v); up = Math.max(up, v); }
-      out.push({ surface, p, n, dv, halfW: (hi - lo) / 2, halfH: (up - dn) / 2, slide: { x: a.x - n.x * along, y: a.y - n.y * along, z: a.z - n.z * along } });
+      out.push({ surface, other, p, n, dv, halfW: (hi - lo) / 2, halfH: (up - dn) / 2, slide: { x: a.x - n.x * along, y: a.y - n.y * along, z: a.z - n.z * along } });
     };
     for (let i = 0; i < this.body.numColliders(); i++) {
       const own = this.body.collider(i);
@@ -122,14 +122,14 @@ export class Vehicle {
           if (count) {
             let impulse = 0;
             for (let k = 0; k < m.numContacts(); k++) impulse += m.contactImpulse(k);
-            if (impulse > 0) add(surface, Array.from({ length: count }, (_, k) => { const q = m.solverContactPoint(k)!; return { x: q.x, y: q.y, z: q.z }; }), m.normal(), impulse / V.mass * 1.6);
+            if (impulse > 0) add(surface, other.handle, Array.from({ length: count }, (_, k) => { const q = m.solverContactPoint(k)!; return { x: q.x, y: q.y, z: q.z }; }), m.normal(), impulse / V.mass * 1.6);
           } else if (surface === 'ground') {
             // для сітки трикутників Rapier не віддає імпульсів, лише геометрію дотику. Земля стоїть у нулі без повороту, тож її місцеві точки = світові
             for (let k = 0; k < m.numContacts(); k++) { const q = m.contactDist(k) < 0.02 ? (flipped ? m.localContactPoint1(k) : m.localContactPoint2(k)) : null; if (q) { const r = m.normal(); pts.push({ x: q.x, y: q.y, z: q.z }); sum.x += r.x; sum.y += r.y; sum.z += r.z; } }
           }
         });
         const l = Math.hypot(sum.x, sum.y, sum.z);
-        if (pts.length && l > 1e-6) add(surface, pts, { x: sum.x / l, y: sum.y / l, z: sum.z / l }, Infinity);
+        if (pts.length && l > 1e-6) add(surface, other.handle, pts, { x: sum.x / l, y: sum.y / l, z: sum.z / l }, Infinity);
       });
     }
     return out;

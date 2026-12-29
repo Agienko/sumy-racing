@@ -1,0 +1,310 @@
+import { MODELS, PAINTS, TRAFFIC as T } from '../config/traffic.ts';
+import type { Terrain } from '../core/terrain.ts';
+import { clamp, mixPose } from '../core/types.ts';
+import type { Pose, Quat, Vec3 } from '../core/types.ts';
+import { Network, spot } from './Network.ts';
+import type { Spot, TrafficData } from './Network.ts';
+import { Signals } from './Signals.ts';
+
+/** Прямокутник машини згори */
+export interface Box { x: number; z: number; ux: number; uz: number; hl: number; hw: number; v: number }
+export interface Player extends Box { still: number }
+/** drive їде сама; hit щойно вдарили; wreck розбита */
+export type Mode = 'drive' | 'hit' | 'wreck';
+
+export interface TrafficCar extends Box {
+  id: number; model: number; paint: number; mode: Mode;
+  path: number; s: number; prev: number;
+  /** Наступні шляхи за поточним */
+  plan: number[];
+  /** Зсув ліворуч від середини смуги та бажаний зсув */
+  off: number; goal: number;
+  temper: number;
+  /** Скільки секунд стоїть; скільки чекає за нерухомою перешкодою */
+  wait: number; stuck: number;
+  /** Стоїть на червоний */
+  held: boolean;
+  block: Box | null;
+  accel: number; steer: number; spin: number;
+  pose: Pose; last: Pose;
+  /** Звідки плавно вирівнюємось після удару та скільки лишилось, с */
+  from: Pose | null; ease: number;
+  /** Після удару: час і найбільший поштовх, м/с */
+  hitTime: number; hitPower: number;
+}
+
+const wreckish = (b: Box | null, player: Player): boolean => !!b && (b === player ? player.still > 1.5 : 'mode' in b && (b as TrafficCar).mode !== 'drive');
+
+/** Рух машин довкола гравця. Нічого не знає про рендер і фізичний рушій. */
+export class Traffic {
+  readonly cars: TrafficCar[] = [];
+  readonly net: Network;
+  readonly signals: Signals;
+  time = 0;
+  private readonly terrain: Terrain;
+  private readonly random: () => number;
+  private readonly lanes: number[]; private readonly weights: number[]; private readonly weight: number;
+  private nextId = 1; private spawnTime = 0;
+  private readonly on = new Map<number, TrafficCar[]>();
+  /** Хто збирається їхати через поворот і скільки йому лишилось */
+  private readonly soon = new Map<number, { car: TrafficCar; d: number }[]>();
+  private readonly a: Spot = spot(); private readonly b: Spot = spot();
+
+  constructor(data: TrafficData, terrain: Terrain, random: () => number = Math.random) {
+    this.net = new Network(data); this.signals = new Signals(data); this.terrain = terrain; this.random = random;
+    this.lanes = data.paths.flatMap((p, i) => (!p.junction && !p.dead && this.net.len[i] > 14 ? [i] : []));
+    this.weights = this.lanes.map((i) => this.net.len[i] * (data.paths[i].rank >= 40 ? 2 : 1));
+    this.weight = this.weights.reduce((x, y) => x + y, 0);
+  }
+
+  /** Крок руху. seen: чи точка в кадрі */
+  step(dt: number, player: Player, seen: (x: number, z: number) => boolean): void {
+    this.time += dt;
+    this.signals.update(this.time);
+    this.index();
+    for (const c of this.cars) if (c.mode === 'drive') this.think(c, player);
+    for (const c of this.cars) { c.last = c.pose; if (c.mode === 'drive') this.move(c, dt, player); else c.hitTime += dt; }
+    this.recycle(player, seen);
+    if ((this.spawnTime -= dt) <= 0) { this.spawnTime = T.spawnEvery; if (this.cars.length < T.count) this.spawn(player, seen, false); }
+  }
+
+  /** Заповнити вулиці на старті, поки гравець ще нічого не бачить */
+  fill(player: Player): void { for (let i = 0; i < T.count * 6 && this.cars.length < T.count; i++) this.spawn(player, () => false, true); }
+
+  /** Прибрати машини, що заважають поставити гравця */
+  clear(x: number, z: number, r: number): void { for (let i = this.cars.length; i--;) { const c = this.cars[i]; if (Math.hypot(c.x - x, c.z - z) < r) this.cars.splice(i, 1); } }
+
+  // ---------- хто де ----------
+  private index(): void {
+    this.on.clear(); this.soon.clear();
+    for (const c of this.cars) {
+      if (c.mode !== 'drive') continue;
+      push(this.on, c.path, c);
+      let d = this.net.len[c.path] - c.s - c.hl;
+      for (const n of c.plan) { if (d > 70) break; if (this.net.paths[n].junction) push(this.soon, n, { car: c, d }); d += this.net.len[n]; }
+    }
+  }
+
+  private extend(c: TrafficCar): void {
+    let d = this.net.len[c.path] - c.s;
+    for (const n of c.plan) d += this.net.len[n];
+    while (d < 75) {
+      const last = c.plan.length ? c.plan[c.plan.length - 1] : c.path, opts = this.net.paths[last].next;
+      if (!opts.length) return;
+      // прямо їдуть частіше, ніж повертають
+      const w = opts.map((o) => (this.net.paths[o].turn === 0 ? 2.5 : 1)); let r = this.random() * w.reduce((x, y) => x + y, 0), k = 0;
+      while (k < w.length - 1 && (r -= w[k]) > 0) k++;
+      c.plan.push(opts[k]); d += this.net.len[opts[k]];
+    }
+  }
+
+  /** Точка на маршруті за s від початку поточного шляху; s < 0 = ще на попередньому */
+  private along(c: TrafficCar, s: number, out: Spot): Spot {
+    let id = c.path;
+    if (s < 0 && c.prev >= 0) return this.net.at(c.prev, this.net.len[c.prev] + s, out);
+    for (const n of c.plan) { if (s <= this.net.len[id]) break; s -= this.net.len[id]; id = n; }
+    return this.net.at(id, s, out);
+  }
+
+  // ---------- рішення водія ----------
+  private think(c: TrafficCar, player: Player): void {
+    this.extend(c);
+    const net = this.net, reach = (c.v * c.v) / (2 * T.brake) + c.v * T.headway + 9, bypass = Math.abs(c.off) > 0.6 || Math.abs(c.goal) > 0.6;
+    // швидкість: ліміт, вигини попереду
+    let v0 = net.paths[c.path].v * c.temper;
+    { let id = c.path, base = -c.s, k = 0; for (let d = 0; d < reach; d += 1.5) { while (d - base > net.len[id] && k < c.plan.length) { base += net.len[id]; id = c.plan[k++]; } v0 = Math.min(v0, Math.sqrt(net.limit(id, d - base) ** 2 + 3.2 * Math.max(0, d - 2))); } }
+    if (bypass) v0 = Math.min(v0, T.bypassSpeed);
+    let acc = c.v > v0 ? Math.max(-T.brake * 1.4, (v0 - c.v) / 0.3) : T.accel * (1 - (c.v / Math.max(0.5, v0)) ** 4);
+    const keep = (gap: number, v: number, s0: number) => { const want = s0 + Math.max(0, c.v * T.headway * (s0 < 1 ? 0.5 : 1) + (c.v * (c.v - v)) / (2 * Math.sqrt(T.accel * T.brake))); acc = Math.min(acc, gap < s0 * 0.6 && v < 0.5 ? -T.maxBrake : T.accel * (1 - (c.v / Math.max(0.5, v0)) ** 4 - (want / Math.max(0.3, gap)) ** 2)); };
+    // хто попереду
+    c.block = null;
+    const seen = this.scan(c, reach, player);
+    if (seen) { const still = wreckish(seen.box, player); keep(seen.gap, seen.v, still && !bypass ? T.gapToWreck : T.gap); if (seen.gap < 12) c.block = seen.box; }
+    // світлофори й перехрестя
+    c.held = false;
+    let id = c.path, base = -c.s;
+    for (let k = 0; base < reach + c.hl && k <= c.plan.length; k++) {
+      const p = net.paths[id], start = base - c.hl;
+      if (k > 0 && p.junction && start > -0.5 && !this.clearTurn(c, id, start)) { keep(start, 0, 0.6); break; }
+      if (p.sig !== undefined) {
+        const light = this.signals.state[p.sig], d = base + p.stop! - c.hl;
+        if (d > -0.8 && light !== 2 && (light !== 3 || d > (c.v * c.v) / (2 * 3.2))) { keep(d + 0.3, 0, 0.6); c.held = d < 4 && c.v < 1; if (d < 25) c.held = true; break; }
+      }
+      base += net.len[id]; id = c.plan[k];
+      if (id === undefined) break;
+    }
+    c.accel = clamp(acc, -T.maxBrake, T.accel);
+  }
+
+  /** Найближча перешкода на власному шляху: проміряємо смугу завширшки з машину */
+  private scan(c: TrafficCar, reach: number, player: Player): { gap: number; v: number; box: Box } | null {
+    const near: Box[] = [], ahead = { ...player, x: player.x + player.ux * player.v * 0.7, z: player.z + player.uz * player.v * 0.7 };
+    const test = (b: Box, from: Box = b) => { const dx = b.x - c.x, dz = b.z - c.z; if (from !== c && dx * dx + dz * dz < (reach + 9) ** 2 && dx * c.ux + dz * c.uz > -3) near.push(b); };
+    for (const o of this.cars) test(o);
+    test(player); if (Math.abs(player.v) > 2) test(ahead, player);
+    if (!near.length) return null;
+    const p = this.a;
+    for (let d = 0; d < reach; d += 1.1) {
+      this.along(c, c.s + c.hl + d, p);
+      const off = c.off + clamp(c.goal - c.off, -d * 0.45, d * 0.45), x = p.x + p.uz * off, z = p.z - p.ux * off;
+      for (const o of near) {
+        const rx = x - o.x, rz = z - o.z;
+        if (Math.abs(rx * o.ux + rz * o.uz) > o.hl + 0.35 || Math.abs(rx * o.uz - rz * o.ux) > o.hw + c.hw + 0.2) continue;
+        const dot = o.ux * p.ux + o.uz * p.uz, v = o.v * dot;
+        if (Math.abs(dot) < 0.5 && Math.abs(o.v) > 2 && d > c.v * 1.5 + 6) continue;   // перетинає дорогу далеко попереду, встигне
+        return { gap: d, v, box: o === ahead ? player : o };
+      }
+    }
+    return null;
+  }
+
+  /** Чи можна заїхати на перехрестя шляхом id, до якого start метрів */
+  private clearTurn(c: TrafficCar, id: number, start: number): boolean {
+    const p = this.net.paths[id];
+    if (!p.conf) return true;
+    // не блокуємо перехрестя, якщо за ним затор
+    const exit = p.next[0];
+    if (exit !== undefined) for (const o of this.on.get(exit) ?? []) if (o.v < 1 && o.s - o.hl < c.hl * 2 + 2) return false;
+    const eager = c.wait > 9;
+    for (const [other, , a1, , b1] of p.conf) {
+      for (const o of this.on.get(other) ?? []) if (o !== c && o.s - o.hl < b1 + 0.6) return false;
+      const rank = this.net.paths[other].rank, mine = (start + a1 + c.hl * 2) / Math.max(c.v, 4.5) + 1.3;
+      for (const { car: o, d } of this.soon.get(other) ?? []) {
+        if (o === c || o.held || d < -0.5) { if (o !== c && d < -0.5) return false; continue; }
+        const eta = d / Math.max(o.v, 2.5);
+        if (eager && (o.v < 0.6 || eta > 2.5)) continue;
+        if (rank > p.rank ? eta < mine : rank === p.rank && d < 9 && start < 9 && (o.wait > c.wait + 0.01 || (Math.abs(o.wait - c.wait) <= 0.01 && o.id < c.id))) return false;
+      }
+    }
+    return true;
+  }
+
+  // ---------- рух ----------
+  private move(c: TrafficCar, dt: number, player: Player): void {
+    const net = this.net;
+    c.v = Math.max(0, c.v + c.accel * dt);
+    if (c.v < 0.03 && c.accel <= 0) c.v = 0;
+    c.s += c.v * dt; c.spin = (c.spin + (c.v * dt) / MODELS[c.model].radius) % (Math.PI * 2);
+    c.off += clamp(c.goal - c.off, -0.45 * c.v * dt, 0.45 * c.v * dt);
+    c.wait = c.v < 0.3 ? c.wait + dt : 0;
+    c.stuck = c.v < 0.5 && wreckish(c.block, player) ? c.stuck + dt : 0;
+    if (c.stuck > T.bypassAfter) { c.stuck -= 0.6; this.bypass(c, player); }
+    if (c.goal !== 0 && this.free(c, 0, -c.hl - 1, 18, player)) c.goal = 0;
+    while (c.s > net.len[c.path] && c.plan.length) { c.s -= net.len[c.path]; c.prev = c.path; c.path = c.plan.shift()!; }
+    this.place(c);
+    if (c.from) { c.ease -= dt; if (c.ease <= 0) c.from = null; else { const k = c.ease / 1.6; c.pose = mixPose(c.pose, c.from, k * k * (3 - 2 * k)); } }
+  }
+
+  /** Нерухома перешкода: сусідня смуга, а якщо її немає, то обережно зустрічною */
+  private bypass(c: TrafficCar, player: Player): void {
+    const net = this.net, p = net.paths[c.path], rest = net.len[c.path] - c.s;
+    if (!p.junction && rest > 24) for (const id of [p.left, p.right]) {
+      if (id < 0 || net.paths[id].dead) continue;
+      const to = net.project(id, c.x, c.z), was = { path: c.path, s: c.s, off: c.off, plan: c.plan, prev: c.prev };
+      c.path = id; c.s = to.s; c.off = to.off; c.plan = []; c.prev = -1; this.extend(c);
+      if (this.free(c, 0, -14, 20, player)) { c.goal = 0; c.stuck = 0; return; }
+      Object.assign(c, was);
+    }
+    const twoWay = this.lanes.some((o) => o !== c.path && !p.junction && this.opposite(c, o)), shift = twoWay ? T.bypassShift : T.bypassNarrow;
+    for (const g of twoWay ? [shift] : [shift, -shift]) if (this.free(c, g, c.hl + 3, 24, player, 60)) { c.goal = g; c.stuck = 0; return; }
+  }
+
+  private opposite(c: TrafficCar, lane: number): boolean {
+    const q = this.net.project(lane, c.x, c.z); this.net.at(lane, q.s, this.b);
+    return this.b.ux * c.ux + this.b.uz * c.uz < -0.8 && Math.hypot(this.b.x - c.x, this.b.z - c.z) < 5.5;
+  }
+
+  /** Чи вільна смуга зі зсувом off від from до to м; oncoming: чи не їде хтось назустріч */
+  private free(c: TrafficCar, off: number, from: number, to: number, player: Player, oncoming = 0): boolean {
+    const p = this.b, all: Box[] = [player, ...this.cars];
+    for (let d = from; d <= Math.max(to, oncoming); d += 1.5) {
+      this.along(c, c.s + d, p);
+      const x = p.x + p.uz * off, z = p.z - p.ux * off;
+      for (const o of all) {
+        if (o === c) continue;
+        const rx = x - o.x, rz = z - o.z;
+        if (Math.abs(rx * o.ux + rz * o.uz) > o.hl + 0.4 || Math.abs(rx * o.uz - rz * o.ux) > o.hw + c.hw + 0.15) continue;
+        if (d <= to || (o.v > 0.5 && o.ux * p.ux + o.uz * p.uz < -0.5)) return false;
+      }
+    }
+    return true;
+  }
+
+  /** Положення машини за двома осями: так вона плавно вписується в поворот і лежить на схилі */
+  private place(c: TrafficCar): void {
+    const m = MODELS[c.model], f = this.along(c, c.s + m.front, this.a), r = this.along(c, c.s + m.rear, this.b);
+    const fx = f.x + f.uz * c.off, fz = f.z - f.ux * c.off, rx = r.x + r.uz * c.off, rz = r.z - r.ux * c.off, l = Math.hypot(fx - rx, fz - rz) || 1, ux = (fx - rx) / l, uz = (fz - rz) / l;
+    const k = -m.rear / (m.front - m.rear);
+    c.x = rx + (fx - rx) * k; c.z = rz + (fz - rz) * k; c.ux = ux; c.uz = uz;
+    c.steer = clamp(Math.atan2(f.ux * uz - f.uz * ux, f.ux * ux + f.uz * uz) + Math.atan2(clamp(c.goal - c.off, -1, 1) * 0.12, 1), -0.6, 0.6);
+    const h = (x: number, z: number) => this.terrain.height(x, z), yf = h(fx, fz), yr = h(rx, rz), w = m.track, yl = h(c.x + uz * w, c.z - ux * w), yR = h(c.x - uz * w, c.z + ux * w);
+    c.pose = { p: { x: c.x, y: yr + (yf - yr) * k, z: c.z }, q: basis({ x: ux * l, y: yf - yr, z: uz * l }, { x: uz * 2 * w, y: yl - yR, z: -ux * 2 * w }) };
+  }
+
+  /** Після удару положенням керує фізика */
+  follow(c: TrafficCar, pose: Pose, v: Vec3): void {
+    const { q, p } = pose, fx = 2 * (q.x * q.z + q.w * q.y), fz = 1 - 2 * (q.x * q.x + q.y * q.y), l = Math.hypot(fx, fz) || 1;
+    c.pose = pose; c.x = p.x; c.z = p.z; c.ux = fx / l; c.uz = fz / l; c.v = v.x * c.ux + v.z * c.uz; c.accel = 0;
+  }
+
+  knock(c: TrafficCar, power: number): void { if (c.mode === 'drive') { c.mode = 'hit'; c.hitTime = 0; c.hitPower = 0; c.goal = 0; } c.hitPower = Math.max(c.hitPower, power); if (c.hitPower > T.wreckAt) c.mode = 'wreck'; }
+
+  /** Легкий удар, машина ціла й стоїть у своїй смузі: водій їде далі */
+  resume(c: TrafficCar): boolean {
+    const q = this.net.project(c.path, c.x, c.z), s = this.net.at(c.path, q.s, this.a);
+    if (Math.abs(q.off) > 1.6 || s.ux * c.ux + s.uz * c.uz < 0.97) { c.mode = 'wreck'; return false; }
+    c.from = c.pose; c.ease = 1.6; c.mode = 'drive'; c.s = q.s; c.off = q.off; c.goal = 0; c.v = 0; c.wait = 0; c.stuck = 0;
+    return true;
+  }
+
+  // ---------- поява та зникнення ----------
+  private recycle(player: Player, seen: (x: number, z: number) => boolean): void {
+    let wrecks = 0;
+    for (const c of this.cars) if (c.mode !== 'drive') wrecks++;
+    for (let i = 0; i < this.cars.length; i++) {
+      const c = this.cars[i], d = Math.hypot(c.x - player.x, c.z - player.z), end = c.mode === 'drive' && !c.plan.length && c.s + c.hl >= this.net.len[c.path] - 0.5;
+      const hidden = d > T.near && !seen(c.x, c.z), old = c.mode !== 'drive' && hidden && (wrecks > T.maxWrecks || d > 150);
+      if (end || d > T.far || old || (c.wait > 45 && hidden)) { this.cars.splice(i--, 1); if (c.mode !== 'drive') wrecks--; }
+    }
+  }
+
+  private spawn(player: Player, seen: (x: number, z: number) => boolean, start: boolean): void {
+    for (let tries = 0; tries < 8; tries++) {
+      let r = this.random() * this.weight, k = 0;
+      while (k < this.lanes.length - 1 && (r -= this.weights[k]) > 0) k++;
+      const path = this.lanes[k], s = 5 + this.random() * (this.net.len[path] - 10), p = this.net.at(path, s, this.a), d = Math.hypot(p.x - player.x, p.z - player.z);
+      if (d > T.far - 30 || d < (start ? 24 : seen(p.x, p.z) ? T.inView : T.near) || this.cars.some((c) => Math.hypot(c.x - p.x, c.z - p.z) < 17)) continue;
+      let m = 0, q = this.random(); while (m < MODELS.length - 1 && (q -= MODELS[m].share) > 0) m++;
+      const M = MODELS[m], pose = { p: { x: 0, y: 0, z: 0 }, q: { x: 0, y: 0, z: 0, w: 1 } };
+      const c: TrafficCar = {
+        id: this.nextId++, model: m, paint: PAINTS[Math.floor(this.random() * PAINTS.length)], mode: 'drive', path, s, prev: -1, plan: [], off: 0, goal: 0, temper: T.temper[0] + this.random() * (T.temper[1] - T.temper[0]), wait: 0, stuck: 0, held: false, block: null,
+        accel: 0, steer: 0, spin: 0, pose, last: pose, from: null, ease: 0, hitTime: 0, hitPower: 0, x: p.x, z: p.z, ux: p.ux, uz: p.uz, hl: M.length / 2, hw: M.width / 2, v: 0,
+      };
+      this.extend(c); this.place(c); c.last = c.pose; c.v = Math.min(this.net.limit(path, s) * 0.6, Math.sqrt(2 * 1.5 * Math.max(0, (this.net.paths[path].stop ?? this.net.len[path]) - s - c.hl - 1)));
+      this.cars.push(c);
+      return;
+    }
+  }
+
+  /** Поворотники: -1 праворуч, 1 ліворуч, 2 аварійка */
+  blink(c: TrafficCar): number {
+    if (c.mode !== 'drive') return 2;
+    if (Math.abs(c.goal - c.off) > 0.5) return c.goal > c.off ? 1 : -1;
+    if (this.net.paths[c.path].junction) return this.net.paths[c.path].turn;
+    const n = c.plan[0];
+    return n !== undefined && this.net.len[c.path] - c.s < 30 ? this.net.paths[n].turn : 0;
+  }
+}
+
+function push<K, V>(m: Map<K, V[]>, k: K, v: V): void { const l = m.get(k); if (l) l.push(v); else m.set(k, [v]); }
+
+/** Поворот за напрямками вперед (z) та ліворуч (x) */
+function basis(f: Vec3, left: Vec3): Quat {
+  const fl = 1 / Math.hypot(f.x, f.y, f.z), z = { x: f.x * fl, y: f.y * fl, z: f.z * fl };
+  let y = { x: z.y * left.z - z.z * left.y, y: z.z * left.x - z.x * left.z, z: z.x * left.y - z.y * left.x }; const yl = 1 / Math.hypot(y.x, y.y, y.z); y = { x: y.x * yl, y: y.y * yl, z: y.z * yl };
+  const x = { x: y.y * z.z - y.z * z.y, y: y.z * z.x - y.x * z.z, z: y.x * z.y - y.y * z.x }, t = x.x + y.y + z.z;
+  if (t > 0) { const s = Math.sqrt(t + 1) * 2; return { w: s / 4, x: (y.z - z.y) / s, y: (z.x - x.z) / s, z: (x.y - y.x) / s }; }
+  if (y.y > x.x && y.y > z.z) { const s = Math.sqrt(1 + y.y - x.x - z.z) * 2; return { w: (z.x - x.z) / s, x: (y.x + x.y) / s, y: s / 4, z: (z.y + y.z) / s }; }
+  if (x.x > z.z) { const s = Math.sqrt(1 + x.x - y.y - z.z) * 2; return { w: (y.z - z.y) / s, x: s / 4, y: (y.x + x.y) / s, z: (z.x + x.z) / s }; }
+  const s = Math.sqrt(1 + z.z - x.x - y.y) * 2; return { w: (x.y - y.x) / s, x: (z.x + x.z) / s, y: (z.y + y.z) / s, z: s / 4 };
+}

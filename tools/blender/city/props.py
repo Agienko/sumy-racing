@@ -76,10 +76,12 @@ def props():
     for i in range(3): box(p, (-.02 - i * .035, 0, .60 + i * .125), (.016, .9, .05), w)
     for y in (-.7, .7): box(p, (.40, y, .22), (.025, .025, .22), D); box(p, (.0, y, .22), (.025, .025, .22), D); box(p, (.22, y, .425), (.24, .025, .018), D); tube(p, (0, y, .42), (-.10, y, .92), .022, .022, 4, D)
     out['bench'] = dict(prop=p)
-    p, b = Geo(), Geo(); lathe(p, (0, 0, 0), [(.09, 0), (.065, .1), (.06, 3.5)], 8, lin('#6d7274')); box(p, (.05, 0, 2.95), (.12, .17, .46), D)
-    for i, c in enumerate(['#5a1712', '#ffffff', '#12402a']):
-        z = 3.23 - i * .28; g = b if i == 1 else p; q = [(.176, .095 * math.cos(TAU * k / 12), z + .095 * math.sin(TAU * k / 12)) for k in range(12)]; g.poly(q, [(0, 0)] * 12, None, lin(c), (1, 0, 0)); box(p, (.22, 0, z + .11), (.06, .11, .008), D)
-    out['signal'] = dict(prop=p, bulb=b)
+    p = Geo(); lathe(p, (0, 0, 0), [(.09, 0), (.065, .1), (.06, 3.5)], 8, lin('#6d7274')); box(p, (.05, 0, 2.95), (.12, .17, .46), D)
+    disc = lambda g, x, z, r, col, n=16: g.poly([(x, r * math.cos(TAU * k / n), z + r * math.sin(TAU * k / n)) for k in range(n)], [(0, 0)] * n, None, col, (1, 0, 0))
+    for i, (k, c) in enumerate((('r', '#3a0f0c'), ('a', '#3d2a0a'), ('g', '#0c2a1c'))):   # погаслі лінзи; те, що горить, окремими моделями
+        z = 3.23 - i * .28; disc(p, .176, z, .095, lin(c)); box(p, (.22, 0, z + .11), (.06, .11, .008), D); b = Geo(); disc(b, .186, z, .095, (1, 1, 1)); out['signal_' + k] = dict(bulb=b)
+    out['signal'] = dict(prop=p)
+    p = Geo(); lathe(p, (0, 0, 0), [(.035, 0), (.035, 2.75)], 8, lin('#8b9092')); disc(p, .045, 2.45, .30, lin('#f0efec'), 24); disc(p, .05, 2.45, .285, lin('#c01a14'), 24); box(p, (.052, 0, 2.45), (.004, .21, .045), lin('#f4f3ef')); box(p, (.036, 0, 2.45), (.004, .2, .2), lin('#70767a')); out['sign'] = dict(prop=p)   # в'їзд заборонено
     p = Geo(); lathe(p, (0, 0, 0), [(.10, 0), (.10, .62), (.13, .66), (.13, .74), (.05, .84), (0, .86)], 10, lin('#5b5f61')); out['bollard'] = dict(prop=p)
     p = Geo()   # огорожа 2.4 м у червоно-білу смугу
     for i in range(8):
