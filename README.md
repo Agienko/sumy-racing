@@ -1,6 +1,6 @@
 # Суми: вільна їзда
 
-Браузерна 3D-гра. Зараз готовий етап 1: Покровська площа біля Альтанки за даними OpenStreetMap.
+Браузерна 3D-гра. Зараз готовий етап 2: Покровська площа біля Альтанки за даними OpenStreetMap і машина, що б'ється.
 
 ```bash
 npm install
@@ -11,9 +11,10 @@ npm run dev
 
 Керування: WASD або стрілки, пробіл = ручне гальмо, C = камера, R = на дорогу, Esc = пауза, F3 = показники.
 
-- `npm test`: фізика машини без браузера
+- `npm test`: фізика й пошкодження машини без браузера
+- Параметри: машина `src/config/vehicle.ts`, пошкодження `src/config/damage.ts`
 - `npm run build`: перевірка типів і збірка
-- `node tools/measure.mjs http://localhost:5180 <тека> drive`: FPS у чистому профілі Chrome (режими `drive`, `parts`, `draws`, `shots`, `keys`)
+- `node tools/measure.mjs http://localhost:5180 <тека> drive`: FPS у чистому профілі Chrome (режими `drive`, `parts`, `draws`, `shots`, `crash`, `keys`)
 - `node tools/firefox.mjs http://localhost:5180 <файл.png>`: перевірка у Firefox
 
 ## Перебудова міста

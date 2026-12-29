@@ -52,6 +52,8 @@ for i, (x, y) in enumerate(WH):   # колісні арки
     for f in c.faces: f.material_index = MI['black']
     o = make('cut%d' % i, c); m = body.modifiers.new('b%d' % i, 'BOOLEAN'); m.operation = 'DIFFERENCE'; m.object = o; m.solver = 'EXACT'; m.material_mode = 'INDEX' if hasattr(m, 'material_mode') else None
 dg = bpy.context.evaluated_depsgraph_get(); bm = bmesh.new(); bm.from_mesh(body.evaluated_get(dg).to_mesh())
+PART, WIN = bm.faces.layers.int.new('part'), bm.faces.layers.int.new('win')   # деталь, що може відпасти, і номер шибки
+PARTS = ['body', 'hood', 'boot', 'bumper_f', 'bumper_r', 'mirror_l', 'mirror_r']; WINS = ['front', 'fl', 'fr', 'rl', 'rr', 'back']   # порядок як у src/core/damage.ts
 for o in [o for o in bpy.data.objects if o.name.startswith('cut')]: bpy.data.objects.remove(o)
 bpy.data.objects.remove(body); tree = BVHTree.FromBMesh(bm)
 PAINT = lambda f: f.material_index == MI['paint']
@@ -64,6 +66,12 @@ for lo, hi in DOORS:
     for sg in (1, -1): seam(lambda f, c: lo < c.y < hi and c.x * sg > .6 and c.z > .30)
 seam(lambda f, c: HOOD[0] < c.y < HOOD[1] and f.normal.z > .55 and abs(c.x) < .70)
 seam(lambda f, c: BOOT[0] < c.y < BOOT[1] and f.normal.z > .55 and abs(c.x) < .68)
+BUMPER = {'bumper_f': (-1, 1.74, .495), 'bumper_r': (1, 1.70, .555)}   # бік, звідки вздовж машини, висота розрізу
+def in_bumper(c, k): sg, y, z = BUMPER[k]; return c.y * sg > y and c.z < z
+for k, (sg, y, z) in BUMPER.items():
+    for co, no, sel in ((Vector((0, sg * y, 0)), Vector((0, 1, 0)), lambda c: c.y * sg > y - .3), (Vector((0, 0, z)), Vector((0, 0, 1)), lambda c: c.y * sg > y)):
+        fs = [f for f in bm.faces if sel(f.calc_center_median())]; bmesh.ops.bisect_plane(bm, geom=fs + list({e for f in fs for e in f.edges}) + list({v for f in fs for v in f.verts}), plane_co=co, plane_no=no, dist=1e-5)
+    bm.normal_update(); seam(lambda f, c: in_bumper(c, k))
 for f in bm.faces:   # нижній обвіс
     c = f.calc_center_median()
     if PAINT(f) and c.z < .27: f.material_index = MI['black']
@@ -104,13 +112,18 @@ liner = [f for f in shell if not any(f in w for w in win.values())]
 inner = []
 for f in liner: inner.append([v.co - f.normal * .022 for v in f.verts][::-1])
 for z, fs in win.items():
-    for f in fs: f.material_index = MI['glass']
+    for f in fs: f.material_index = MI['glass']; f[WIN] = WINS.index(z) + 1
     r = bmesh.ops.inset_region(bm, faces=fs, thickness=.016, depth=0, use_boundary=True, use_even_offset=True)
     for f in r['faces']: f.material_index = MI['black']
 for q in inner: bm.faces.new([bm.verts.new(p) for p in q]).material_index = MI['interior']
 bmesh.ops.triangulate(bm, faces=[f for f in bm.faces if len(f.verts) > 4])
 
 # ---------- деталі, спроєктовані на кузов ----------
+for f in bm.faces:
+    c = f.calc_center_median()
+    if not f[WIN] and f.normal.z > .5 and c.z < 1.0:
+        if HOOD[0] < c.y < HOOD[1] and abs(c.x) < .70: f[PART] = 1
+        elif BOOT[0] < c.y < BOOT[1] and abs(c.x) < .68: f[PART] = 2
 def patch(us, vs, mat, axis='front', off=.006, mirror=True, round_=.0, rim=None, side=1):
     """Сітка в площині, притиснута до поверхні кузова променями. axis: front (-y), back (+y), side (x)"""
     if rim: patch((us[0] - rim, us[1] + rim), (vs[0] - rim, vs[1] + rim), 'black', axis, off - .003, mirror, round_, None, side)
@@ -136,12 +149,17 @@ patch((.60, .74), (.325, .385), 'head', round_=.5, rim=.01)
 patch((.43, .755), (.68, .80), 'tail', 'back', round_=.2, rim=.01); patch((-.40, .40), (.735, .755), 'tail', 'back', mirror=False); patch((-.26, .26), (.60, .69), 'plate', 'back', mirror=False, off=.012, rim=.008); patch((-.55, .55), (.36, .45), 'black', 'back', mirror=False, round_=.1); patch((.50, .60), (.40, .43), 'amber', 'back')
 for y0, y1 in ((.02, .15), (.70, .82)): patch((y0, y1), (.715, .738), 'chrome', 'side', off=.016, round_=.3, rim=.006)
 patch((-1.72, -1.66), (.60, .625), 'amber', 'side', round_=.4); patch((-.86, .86), (.335, .375), 'black', 'side', off=.008)
-def blob(c, h, mat, rot=(0, 0, 0), bev=.35, tgt=None):   # коробка зі скругленими краями
+for f in bm.faces:   # бампери разом із номерами, протитуманками й решітками на них
+    for k in BUMPER:
+        if in_bumper(f.calc_center_median(), k): f[PART] = PARTS.index(k)
+def blob(c, h, mat, rot=(0, 0, 0), bev=.35, tgt=None, part=0):   # коробка зі скругленими краями
     b = tgt or bm; r = bmesh.ops.create_cube(b, size=2); vs = r['verts']; from mathutils import Euler; e = Euler(rot)
     es = list({e_ for v in vs for e_ in v.link_edges}); q = bmesh.ops.bevel(b, geom=es + vs, offset=bev, segments=3, profile=.6, affect='EDGES'); allv = {v for f in q['faces'] for v in f.verts} | {v for v in vs if v.is_valid}
     fs = {f for v in allv for f in v.link_faces}
     for v in allv: v.co = Vector(c) + e.to_matrix() @ Vector((v.co.x * h[0], v.co.y * h[1], v.co.z * h[2]))
-    for f in fs: f.material_index = MI[mat]
+    for f in fs:
+        f.material_index = MI[mat]
+        if part: f[PART] = part
 def ring(b, c, R, r, mat, n=28, m=8, axis='x', a0=0, a1=TAU):
     P = []
     for i in range(n + (a1 - a0 < TAU - .01)):
@@ -154,13 +172,27 @@ def ring(b, c, R, r, mat, n=28, m=8, axis='x', a0=0, a1=TAU):
     bmesh.ops.recalc_face_normals(b, faces=new)
 for x, y in WH: sx = math.copysign(interp(KEYS, y)[0] - .006, x); ring(bm, (sx, y, .325), .398, .014, 'paint', 30, 6, 'x', math.radians(-14), math.radians(194))
 for sg in (1, -1):   # дзеркала
-    blob((sg * .955, -.66, .985), (.105, .055, .07), 'paint', (0, 0, sg * .12)); blob((sg * .86, -.655, .945), (.05, .03, .018), 'black'); blob((sg * .955, -.603, .985), (.085, .006, .053), 'chrome', (0, 0, sg * .12))
+    m = 5 if sg > 0 else 6; blob((sg * .955, -.66, .985), (.105, .055, .07), 'paint', (0, 0, sg * .12), part=m); blob((sg * .86, -.655, .945), (.05, .03, .018), 'black', part=m); blob((sg * .955, -.603, .985), (.085, .006, .053), 'chrome', (0, 0, sg * .12), part=m)
 blob((-.50, 2.03, .275), (.035, .05, .018), 'chrome')
 # двірники
 for x0 in (.34, -.20): blob((x0, -1.045, .905), (.25, .009, .006), 'black', (.55, 0, .05))
 
-# ---------- салон ----------
+# ---------- під капотом, у багажнику, за бамперами ----------
 def quadf(p, mat): bm.faces.new([bm.verts.new(q) for q in p]).material_index = MI[mat]
+def tub(x, y0, y1, z, top0, top1, mat='black'):   # коробка без кришки, грані всередину
+    a, b, c, d = (-x, y0), (x, y0), (x, y1), (-x, y1); T = {a: top0, b: top0, c: top1, d: top1}; quadf([(*q, z) for q in (a, b, c, d)], mat)
+    for p, q in ((a, b), (b, c), (c, d), (d, a)): quadf([(*q, z), (*p, z), (*p, T[p]), (*q, T[q])], mat)
+tub(.72, -1.95, -1.0, .50, deck(-1.95) - .012, deck(-1.0) - .02); tub(.70, 1.585, 2.045, .56, deck(1.6) - .02, deck(2.03) - .015, 'interior')
+blob((-.02, -1.42, .62), (.25, .21, .115), 'rim', bev=.25); blob((-.02, -1.42, .735), (.17, .15, .02), 'black', bev=.4); blob((0, -1.80, .60), (.46, .03, .085), 'black', bev=.2); blob((0, -1.835, .655), (.48, .012, .012), 'chrome')
+blob((.50, -1.28, .66), (.12, .09, .085), 'black', bev=.2); blob((.50, -1.28, .75), (.02, .02, .012), 'chrome'); blob((-.50, -1.30, .67), (.10, .12, .075), 'interior', bev=.4); blob((-.47, -1.60, .62), (.09, .07, .07), 'plate', bev=.4)
+for x in (-.12, 0, .12): ring(bm, (x, -1.62, .60), .06, .012, 'black', 12, 5, 'x')
+for k, (sg, y, z) in BUMPER.items():
+    q = [(-.80, sg * (y + .005), .22), (.80, sg * (y + .005), .22), (.80, sg * (y + .005), z), (-.80, sg * (y + .005), z)]; quadf(q if sg < 0 else q[::-1], 'black')
+    e = sg * 2.06; q = [(-.70, e, z + .002), (.70, e, z + .002), (.82, sg * y, z + .002), (-.82, sg * y, z + .002)]; quadf(q[::-1] if sg < 0 else q, 'black')
+    blob((0, sg * (y + .22), .40), (.62, .035, .05), 'rim', bev=.2)
+    for x in (-.45, .45): blob((x, sg * (y + .10), .40), (.04, .10, .035), 'rim', bev=.2)
+
+# ---------- салон ----------
 for sg in (1, -1):
     ys = [-1.0, -.4, .2, .8, 1.5]
     for a, b in zip(ys, ys[1:]): q = [(sg * .735, a, .28), (sg * .735, b, .28), (sg * .752, b, deck(b) + .01), (sg * .752, a, deck(a) + .01)]; quadf(q if sg < 0 else q[::-1], 'interior')
@@ -201,15 +233,56 @@ def wheel(sg):
 wheels = [make('wheel_%d' % i, wheel(1 if x > 0 else -1), 30) for i, (x, y) in enumerate(WH)]
 
 # ---------- запис ----------
-def geos(o, xf=None):
-    me = o.data; me.calc_loop_triangles(); cn = me.corner_normals; out = {}
+# Дрібні матеріали злито в один 'trim': uv вказує на колір у палітрі (порядок TRIM як у CarView.ts).
+TRIM = ['black', 'chrome', 'rim', 'head', 'amber', 'plate', 'interior', 'seat', 'gauge']
+def scar_uv(p, n):
+    """Розгортка фарби для подряпин, пікселі / розмір. Та сама формула в src/render/pixi/scars.ts. p у координатах гри."""
+    x, y, z = p; ax, ay, az = abs(n[0]), abs(n[1]), abs(n[2])
+    if ax >= ay and ax >= az: u, v = (z + 2.2) * 200, y * 200 + (0 if n[0] > 0 else 290)
+    elif ay >= az: u, v = (z + 2.2) * 200, 580 + (x + .95) * 200
+    else: u, v = (x + .95) * 200 + (0 if n[2] > 0 else 400), 960 + y * 200
+    return u / 1024, v / 1168
+def split(tris, L):
+    """Ділить довгі ребра навпіл, щоб металу було чим гнутися. Рішення залежить лише від ребра, тож щілин немає."""
+    for _ in range(5):
+        out = []; done = True
+        for t in tris:
+            m = [None] * 3
+            for k in range(3):
+                a, b = t[k], t[(k + 1) % 3]
+                if (a[0] - b[0]).length > L: m[k] = ((a[0] + b[0]) / 2, (a[1] + b[1]).normalized() if (a[1] + b[1]).length > 1e-6 else a[1])
+            c = sum(x is not None for x in m)
+            if c == 0: out.append(t); continue
+            done = False
+            if c == 3: out += [(t[0], m[0], m[2]), (m[0], t[1], m[1]), (m[2], m[1], t[2]), (m[0], m[1], m[2])]
+            elif c == 1: k = next(i for i in range(3) if m[i]); out += [(t[k], m[k], t[(k + 2) % 3]), (m[k], t[(k + 1) % 3], t[(k + 2) % 3])]
+            else: k = next(i for i in range(3) if not m[i]); a, b, c_ = t[k], t[(k + 1) % 3], t[(k + 2) % 3]; p, q = m[(k + 1) % 3], m[(k + 2) % 3]; out += [(a, b, p), (a, p, q), (q, p, c_)]
+        tris = out
+        if done: break
+    return tris
+def geos(o, part=None, cell=None):
+    """{матеріал: Geo} зі спільними вершинами. part: лише ця деталь; cell: найдовше ребро"""
+    me = o.data; me.calc_loop_triangles(); cn = me.corner_normals; out = {}; seen = {}
+    lp, lw = (me.attributes['part'].data, me.attributes['win'].data) if part is not None else (None, None)
     for t in me.loop_triangles:
-        g = out.setdefault(NAMES[t.material_index], Geo()); p = [me.vertices[i].co for i in t.vertices]; q = [cn[l].vector for l in t.loops]
-        if xf: p = [xf @ v for v in p]; q = [xf.to_3x3() @ v for v in q]
-        g.poly([tuple(v) for v in p], [(v.y, v.z) for v in p], None, (1, 1, 1), [tuple(v) for v in q])
+        if part is not None and lp[t.polygon_index].value != part: continue
+        name = NAMES[t.material_index]; tri = tuple((me.vertices[i].co.copy(), cn[l].vector.copy()) for i, l in zip(t.vertices, t.loops)); w = lw[t.polygon_index].value - 1 if lw else -1
+        for back in ((False, True) if part in (1, 2, 3, 4) and name == 'paint' else (False,)):   # знята панель має виворіт
+            nm = 'black' if back else name; mat = 'trim' if nm in TRIM else nm; g = out.setdefault(mat, Geo()); fn = t.normal; fg = (fn.x, fn.z, -fn.y); T = [(p - n * .012, -n) for p, n in tri][::-1] if back else tri
+            for q in split([tuple(T)], cell * (2.2 if mat == 'trim' else 1)) if cell and nm not in ('interior', 'seat', 'gauge') else [T]:
+                for p, n in q:
+                    x, y, z = p.x, p.z, -p.y
+                    if mat == 'paint': uv = scar_uv((x, y, z), fg)
+                    elif mat == 'glass': uv = (w + min(.98, max(.02, x / 1.5 + .5 if w in (0, 5) else (.98 - (z + .2) / 1.25 if w in (1, 2) else .98 - (z + 1.45) / 1.3))), min(.98, max(.02, 1 - (y - .86) / .5)))
+                    elif mat == 'trim': uv = ((TRIM.index(nm) + .5) / 16, .5)
+                    else: uv = (0, 0)
+                    key = (mat, *(round(v, 4) for v in p), *(round(v, 2) for v in n), round(uv[0], 4), round(uv[1], 4)); i = seen.get(key)
+                    if i is None: i = seen[key] = g.k; g.p.append(tuple(p)); g.n.append(tuple(n)); g.uv.append((uv[0], 1 - uv[1])); g.l.append((0, 0)); g.c.append((1, 1, 1)); g.k += 1
+                    g.i.append(i)
     return out
-from mathutils import Matrix
-write_glb(os.path.join(OUT, 'car.glb'), {'body': geos(body), 'steering_mesh': geos(steer), **{w.name: geos(w) for w in wheels}}, light=False, color=False)
+nodes = {name: geos(body, i, .11) for i, name in enumerate(PARTS)}
+write_glb(os.path.join(OUT, 'car.glb'), {**nodes, 'steering_mesh': geos(steer), **{w.name: geos(w) for w in wheels}}, light=False, color=False)
+print('[car]', {k: {m: (g.k, g.tris) for m, g in v.items()} for k, v in nodes.items()})
 print('[car] tris', {o.name: len(o.data.loop_triangles) for o in (body, steer, wheels[0])})
 
 if len(argv) > 1:   # перегляд

@@ -1,10 +1,12 @@
 import { mixPose, axisAngle, rotate } from '../core/types.ts';
 import type { Level, Pose } from '../core/types.ts';
 import { PhysicsWorld, STEP } from '../physics/PhysicsWorld.ts';
+import { Debris } from '../physics/Debris.ts';
 import { Vehicle } from '../physics/Vehicle.ts';
 import type { DriveInput } from '../physics/Vehicle.ts';
 import type { GameRenderer } from '../render/api.ts';
 import { CameraRig } from './CameraRig.ts';
+import { Damage } from './Damage.ts';
 import { Input } from './Input.ts';
 import { Roads } from './Roads.ts';
 
@@ -14,6 +16,8 @@ const START = { x: 92, z: 2, dx: -1, dz: 0 };
 /** Ігровий цикл: фізика фіксованим кроком 60 Гц, картинка плавно між кроками */
 export class Game {
   readonly vehicle: Vehicle;
+  readonly damage: Damage;
+  private readonly debris: Debris;
   readonly camera = new CameraRig();
   readonly roads: Roads;
   /** Для автоматичних перевірок: замінює клавіатуру */
@@ -31,6 +35,8 @@ export class Game {
     this.physics = physics; this.renderer = renderer; this.roads = new Roads(level);
     const s = this.roads.lane(START.x, START.z, START.dx, START.dz) ?? { x: 0, z: 0, yaw: 0 };
     this.vehicle = new Vehicle(physics, { p: { x: s.x, y: 0.7, z: s.z }, q: axisAngle(0, 1, 0, s.yaw) });
+    this.debris = new Debris(physics);
+    this.damage = new Damage(this.debris);
     this.prev = this.next = this.vehicle.pose();
   }
 
@@ -63,11 +69,13 @@ export class Game {
       this.physics.step();
       this.prev = this.next;
       this.next = v.pose();
+      this.debris.step();
+      this.damage.apply(v.touches(), this.next, v.body);
     }
     const car = mixPose(this.prev, this.next, this.acc / STEP);
     this.renderer.render({
       dt: this.paused ? 0 : dt, camera: this.camera.update(car, v.body.linvel(), this.paused ? 0 : dt, (a, b) => this.physics.clearTo(a, b)), cabin: this.camera.cabin, car, wheels: [0, 1, 2, 3].map((i) => v.wheel(i)), steer: v.steer,
-      braking: drive.handbrake || (drive.throttle < 0 && v.speed > 0.5), speedKmh: Math.abs(v.speed) * 3.6, street: this.street, paused: this.paused, debug: this.debug ? this.lines : null,
+      braking: drive.handbrake || (drive.throttle < 0 && v.speed > 0.5), speedKmh: Math.abs(v.speed) * 3.6, damage: this.damage.frame(this.acc / STEP), street: this.street, paused: this.paused, debug: this.debug ? this.lines : null,
     });
     this.cpu.push(performance.now() - start);
     this.frames.push(ms);

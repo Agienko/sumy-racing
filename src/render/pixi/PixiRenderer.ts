@@ -3,11 +3,12 @@ import type { BaseMaterial3D, Geometry3D, PassContext, RenderGraph, Scene3DSourc
 import { BloomEffect, RenderGraphDebugger } from '@pixi/3d/extras';
 import { Application, Assets, BufferImageSource, RendererType, RenderTexture, Texture } from 'pixi.js';
 import type { Level, Vec3 } from '../../core/types.ts';
-import { VEHICLE } from '../../config/vehicle.ts';
 import type { FrameState, GameRenderer, QualitySettings, RenderStats } from '../api.ts';
 import { bakedBit, probeBit, wetBit } from './bits.ts';
+import { CarView } from './CarView.ts';
 import { FarCity } from './farCity.ts';
 import { Hud } from './Hud.ts';
+import { Particles } from './Particles.ts';
 import { createSky } from './sky.ts';
 
 const BASE = `${import.meta.env.BASE_URL}city/`;
@@ -51,10 +52,9 @@ export class PixiRenderer implements GameRenderer {
   private readonly statics: Material3D[] = [];
   private readonly wet: Material3D[] = [];
   private readonly lods: Lod[] = [];
-  private readonly wheels: Container3D[] = [];
-  private car!: Model3D;
-  private steering: Container3D | null = null;
-  private tail?: Material3D;
+  private car!: CarView;
+  private particles!: Particles;
+  private last: Vec3 | null = null;
   private readonly mirrorPlane = new Plane().setFromNormalAndCoplanarPoint({ x: 0, y: 1, z: 0 }, { x: 0, y: 0.005, z: 0 });
   private readonly clip = new Plane();
   private readonly world = new Matrix4();
@@ -211,34 +211,9 @@ export class PixiRenderer implements GameRenderer {
       }));
     }
 
-    this.loadCar(car, lit);
+    this.car = new CarView(car, lit, v.root, REFLECT);
+    this.particles = new Particles(v.root);
     this.applyPasses();
-  }
-
-  private loadCar(source: Scene3DSource, lit: (o: Mat) => Material3D): void {
-    this.tail = lit({ baseColor: 0x7a0a06, roughness: 0.2, emissive: { color: 0xff0a04, strength: 1 } });
-    const materials: Record<string, BaseMaterial3D> = {
-      paint: lit({ baseColor: 0xa81f16, metallic: 0.25, roughness: 0.3, clearcoat: { factor: 1, roughness: 0.05 } }),
-      glass: lit({ baseColor: 0x0d1114, metallic: 0, roughness: 0.04, alphaMode: 'blend', alpha: 0.42 }),
-      black: lit({ baseColor: 0x121214, roughness: 0.75 }),
-      chrome: lit({ baseColor: 0xc9ccd2, metallic: 0.95, roughness: 0.18 }),
-      rim: lit({ baseColor: 0x84888e, metallic: 0.9, roughness: 0.32 }),
-      head: lit({ baseColor: 0xffffff, roughness: 0.1, emissive: { color: 0xfff0d0, strength: 1.5 } }),
-      amber: lit({ baseColor: 0xd87412, roughness: 0.2 }),
-      plate: lit({ baseColor: 0xe9e9e4, roughness: 0.5 }),
-      interior: lit({ baseColor: 0x3d3833, roughness: 0.85 }),
-      seat: lit({ baseColor: 0x6b4a34, roughness: 0.7 }),
-      gauge: lit({ baseColor: 0x0a0a0a, emissive: { color: 0xffb870, strength: 1.1 } }),
-      tail: this.tail,
-    };
-    this.car = new Model3D({ source, materials, parent: this.view.root });
-    for (const m of meshes(this.car)) if (m.material.alphaMode !== 'blend') m.enablePass(REFLECT);
-    // кермо крутиться навколо похилої колонки
-    const rim = this.car.getChildByLabel('steering_mesh', true), column = new Container3D({ parent: this.car });
-    column.position.set(0.34, 0.82, 0.425);
-    column.rotation.x = -0.384;
-    if (rim) { column.addChild(rim); this.steering = rim; }
-    for (let i = 0; i < 4; i++) { const w = this.car.getChildByLabel(`wheel_${i}`, true); if (!w) throw new Error(`Немає колеса ${i}`); this.wheels.push(w); }
   }
 
   private applyPasses(): void {
@@ -261,14 +236,10 @@ export class PixiRenderer implements GameRenderer {
     cam.lookAt(target);
     this.poseMirror(eye, target);
 
-    const car = this.car, h = VEHICLE.rideHeight, q = s.car.q;
-    car.quaternion.set(q.x, q.y, q.z, q.w);
-    // модель стоїть на нулі дороги, фізика рахує від середини кузова
-    const up = { x: 2 * (q.x * q.y - q.w * q.z), y: 1 - 2 * (q.x ** 2 + q.z ** 2), z: 2 * (q.y * q.z + q.w * q.x) };
-    car.position.set(s.car.p.x - up.x * h, s.car.p.y - up.y * h, s.car.p.z - up.z * h);
-    s.wheels.forEach((w, i) => { const m = this.wheels[i]; m.position.set(w.p.x, w.p.y + h, w.p.z); m.quaternion.set(w.q.x, w.q.y, w.q.z, w.q.w); });
-    if (this.steering) this.steering.rotation.z = -s.steer * 4.5;
-    if (this.tail?.emissive) this.tail.emissive.strength = s.braking ? 5 : 0.45;
+    const q = s.car.q, p = s.car.p, was = this.last ?? p, k = s.dt > 0 ? 1 / s.dt : 0;
+    this.last = p;
+    this.car.update(s);
+    this.particles.update(s.dt, eye, s.damage, s.car, { x: (p.x - was.x) * k, y: 0, z: (p.z - was.z) * k });
     const yaw = Math.atan2(2 * (q.x * q.z + q.w * q.y), 1 - 2 * (q.x ** 2 + q.y ** 2)), spot = [s.car.p.x, s.car.p.z, Math.sin(yaw), Math.cos(yaw)];
     for (const m of this.statics) m.data.carSpot = spot;
     for (const l of this.lods) l.update(eye, this.quality.lod);

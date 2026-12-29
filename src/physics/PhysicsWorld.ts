@@ -1,5 +1,6 @@
 import RAPIER from '@dimforge/rapier3d-compat';
 import { axisAngle } from '../core/types.ts';
+import type { Surface } from '../core/damage.ts';
 import type { Level, Vec3 } from '../core/types.ts';
 
 export const STEP = 1 / 60;
@@ -7,10 +8,8 @@ export const STEP = 1 / 60;
 /** Світ Rapier: земля, стіни будинків, стовпи. Рухомі тіла додають інші модулі. */
 export class PhysicsWorld {
   readonly world: RAPIER.World;
-  private readonly events = new RAPIER.EventQueue(true);
   private readonly walls = new Set<number>();
-  /** Найбільша сила удару за останній крок, Н. Знадобиться для пошкоджень (етап 2). */
-  impact = 0;
+  private readonly surfaces = new Map<number, Surface>();
 
   static async create(level: Level): Promise<PhysicsWorld> {
     await RAPIER.init();
@@ -20,21 +19,21 @@ export class PhysicsWorld {
   private constructor(level: Level) {
     this.world = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
     this.world.timestep = STEP;
-    const fixed = (d: RAPIER.ColliderDesc, x: number, y: number, z: number, friction = 0.4) => this.world.createCollider(d.setTranslation(x, y, z).setFriction(friction));
-    const pole = (x: number, z: number, r: number, h: number) => fixed(RAPIER.ColliderDesc.cylinder(h / 2, r), x, level.high + h / 2, z);
+    const fixed = (d: RAPIER.ColliderDesc, x: number, y: number, z: number, friction = 0.4, surface: Surface = 'stone') => { const c = this.world.createCollider(d.setTranslation(x, y, z).setFriction(friction)); this.surfaces.set(c.handle, surface); return c; };
+    const pole = (x: number, z: number, r: number, h: number, surface: Surface = 'metal') => fixed(RAPIER.ColliderDesc.cylinder(h / 2, r), x, level.high + h / 2, z, 0.4, surface);
     const [x0, z0, x1, z1] = level.play;
-    fixed(RAPIER.ColliderDesc.cuboid(900, 1, 900), 0, -1, 0, 1);
-    if (level.land.i.length) this.world.createCollider(RAPIER.ColliderDesc.trimesh(new Float32Array(level.land.v), new Uint32Array(level.land.i), RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES).setFriction(1));
+    fixed(RAPIER.ColliderDesc.cuboid(900, 1, 900), 0, -1, 0, 1, 'ground');
+    if (level.land.i.length) fixed(RAPIER.ColliderDesc.trimesh(new Float32Array(level.land.v), new Uint32Array(level.land.i), RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES), 0, 0, 0, 1, 'ground');
     for (const [ax, az, bx, bz, lo, hi] of level.walls) {
       const l = Math.hypot(bx - ax, bz - az), h = (hi - lo) / 2;
       const c = fixed(RAPIER.ColliderDesc.cuboid(l / 2, h, 0.15).setRotation(axisAngle(0, 1, 0, -Math.atan2(bz - az, bx - ax))), (ax + bx) / 2, lo + h, (az + bz) / 2, 0.3);
       this.walls.add(c.handle);
     }
-    for (const [x, z, s] of level.trees) if (x > x0 && x < x1 && z > z0 && z < z1) pole(x, z, 0.24 * s, 3);
+    for (const [x, z, s] of level.trees) if (x > x0 && x < x1 && z > z0 && z < z1) pole(x, z, 0.24 * s, 3, 'wood');
     for (const [x, z, , kind] of level.lamps) pole(x, z, 0.13, kind ? 3.6 : 8);
     for (const [x, z] of level.signals) pole(x, z, 0.1, 3.5);
     for (const [x, z] of level.bollards) pole(x, z, 0.13, 0.86);
-    for (const [x, z, a] of level.benches) fixed(RAPIER.ColliderDesc.cuboid(0.28, 0.42, 0.9).setRotation(axisAngle(0, 1, 0, a)), x, level.high + 0.42, z);
+    for (const [x, z, a] of level.benches) fixed(RAPIER.ColliderDesc.cuboid(0.28, 0.42, 0.9).setRotation(axisAngle(0, 1, 0, a)), x, level.high + 0.42, z, 0.4, 'wood');
     // Альтанка: восьмикутний цоколь і сходи як пандус
     const [ax, az, step, base] = level.altanka;
     fixed(RAPIER.ColliderDesc.cylinder(3, 3.85), ax, 3, az);
@@ -44,11 +43,10 @@ export class PhysicsWorld {
     for (const s of [-1, 1]) { fixed(RAPIER.ColliderDesc.cuboid(0.5, 6, hz), cx + s * (hx + 0.7), 6, cz, 0.1); fixed(RAPIER.ColliderDesc.cuboid(hx, 6, 0.5), cx, 6, cz + s * (hz + 0.7), 0.1); }
   }
 
-  step(): void {
-    this.world.step(this.events);
-    this.impact = 0;
-    this.events.drainContactForceEvents((e) => { this.impact = Math.max(this.impact, e.maxForceMagnitude()); });
-  }
+  step(): void { this.world.step(); }
+
+  /** З чого зроблено нерухомий предмет; рухоме = уламки */
+  surface(collider: number): Surface { return this.surfaces.get(collider) ?? 'debris'; }
 
   /** Яку частку шляху видно до першої стіни будинку, 0..1. Щоб камера не ховалася за будинок. */
   clearTo(from: Vec3, to: Vec3): number {

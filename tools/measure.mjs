@@ -1,6 +1,6 @@
 /**
  * Вимірює гру в окремому вікні Chrome з чистим профілем (не чіпає твій профіль).
- *   node tools/measure.mjs <url> <тека для скриншотів> drive|parts|draws|shots|keys [--uncapped]
+ *   node tools/measure.mjs <url> <тека для скриншотів> drive|parts|draws|shots|crash|keys [--uncapped]
  */
 import { spawn } from 'node:child_process';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -48,6 +48,26 @@ try {
     console.log(await run(`const snap=__renderer.debugger.capture(),o={},by=new Map(),walk=(n,path)=>{by.set(n.uid,[n,path]);for(const c of n.children)walk(c,path+'/'+(c.label||''))};walk(__renderer.view.root,'');
       for(const b of snap.batches)for(const p of b.passes)for(const d of p.draws){const [n,path]=by.get(d.sourceMeshIds[0])??[null,'?'];const what=!n?'?':/_hi/.test(path)?'місто зблизька':/_lo/.test(path)?'місто здалеку':n.castShadow?'машина':path.split('/').length>3?'земля, альтанка':'дерева, ліхтарі';const k=p.name.padEnd(12)+what;(o[k]??={n:0,mats:{}}).n++;const m=n?.material?.label||n?.material?.uid;o[k].mats[m]=(o[k].mats[m]??0)+1}
       return Object.entries(o).map(([k,v])=>k+' '+v.n+' '+JSON.stringify(v.mats)).join('\\n')`));
+  } else if (mode === 'crash' || mode.startsWith('crash=')) {   // удари: crash або crash=назва,назва; кожен з новою машиною
+    const pick = mode.split('=')[1]?.split(',');
+    // [назва, км/год, кут до стіни, секунд після удару, камера відносно машини x, y, z, перед ліхтарем?]
+const CASES = [['front-30', 30, 0, 1, 3.0, 1.7, 4.6], ['front-80', 80, 0, 0.14, 5.4, 1.5, 0.6], ['front-80-after', 80, 0, 1, 3.0, 1.9, 4.6], ['scrape', 60, 1.25, 0.4, 2.6, 2.1, -5], ['scrape-after', 60, 1.25, 1.2, -4.6, 1.4, 1.6], ['rear-50', -50, 0, 1, 3.2, 1.8, -4.6], ['cabin-50', 50, 0, 1.2, 'cabin'], ['pole-50', 50, 0, 1.5, 2.6, 1.8, 4.6, 1]];
+    for (const [n, kmh, yaw, after, cx, cy, cz, pole] of CASES) {
+      if (pick && !pick.includes(n)) continue;
+      await send('Page.navigate', { url }); await sleep(300);
+      for (let i = 0; i < 200 && !(await run('return !!window.__game && __game.frames.length>10')); i++) await sleep(50);
+      const info = await run(`const L=await (await fetch('/city/level.json')).json(),g=__game; const pts=[...L.trees,...L.lamps,...L.signals,...L.benches,...L.bollards];
+        const free=(x,z,ux,uz,l,skip)=>pts.every(p=>{if(p===skip)return true;const a=(p[0]-x)*ux+(p[1]-z)*uz,b=Math.abs(-(p[0]-x)*uz+(p[1]-z)*ux);return a<-6||a>l||b>3.2})&&L.walls.every(w=>{if(w===skip)return true;for(let t=0;t<=1;t+=.05){const px=w[0]+(w[2]-w[0])*t,pz=w[1]+(w[3]-w[1])*t,a=(px-x)*ux+(pz-z)*uz,b=Math.abs(-(px-x)*uz+(pz-z)*ux);if(a>-6&&a<l-1&&b<3.2)return false}return true});
+        let spot=null; const yaw=${yaw}, D=9, inside=(x,z)=>x>L.play[0]+6&&x<L.play[2]-6&&z>L.play[1]+6&&z<L.play[3]-6;
+        if(${!!pole}){for(const p of L.lamps)if(p[3]===0&&inside(p[0],p[1])){for(let k=0;k<12&&!spot;k++){const h=k*.5236,ux=Math.sin(h),uz=Math.cos(h),x=p[0]-ux*D+uz*-.45,z=p[1]-uz*D+ux*.45;if(free(x,z,ux,uz,D+4,p))spot={x,z,h}}if(spot)break}}
+        else for(const w of L.walls){const l=Math.hypot(w[2]-w[0],w[3]-w[1]);if(l<24||w[4]!==0)continue;const mx=(w[0]+w[2])/2,mz=(w[1]+w[3])/2;for(const s of [1,-1]){const nx=-(w[3]-w[1])/l*s,nz=(w[2]-w[0])/l*s,h=Math.atan2(-nx,-nz)+yaw,d=yaw?3.4:D,ux=Math.sin(h),uz=Math.cos(h),x=mx+nx*d-(yaw?ux*8:0),z=mz+nz*d-(yaw?uz*8:0)+0;if(inside(x,z)&&free(x,z,-nx,-nz,yaw?2:D,w)&&(!yaw||free(x,z,ux,uz,15,w))){spot={x,z,h};break}}if(spot)break}
+        if(!spot)return 'немає місця'; const back=${kmh < 0}; g.autopilot=()=>({throttle:0,steer:0,handbrake:false}); g.place(spot.x,spot.z,spot.h+(back?Math.PI:0)); g.camera.cabin=${cx === 'cabin'};
+        if(${cx !== 'cabin'}){const rot=(q,v)=>{const tx=2*(q.y*v.z-q.z*v.y),ty=2*(q.z*v.x-q.x*v.z),tz=2*(q.x*v.y-q.y*v.x);return{x:v.x+q.w*tx+q.y*tz-q.z*ty,y:v.y+q.w*ty+q.z*tx-q.x*tz,z:v.z+q.w*tz+q.x*ty-q.y*tx}};g.camera.update=(c)=>{const f=rot(c.q,{x:0,y:0,z:1}),a=Math.atan2(f.x,f.z),s=Math.sin(a),k=Math.cos(a),x=${+cx || 0},z=${cz ?? 0};return{eye:{x:c.p.x+x*k+z*s,y:c.p.y-.55+${cy ?? 0},z:c.p.z-x*s+z*k},target:{x:c.p.x,y:c.p.y+.05,z:c.p.z},fov:46}}}
+        await new Promise(r=>setTimeout(r,500)); const f=${kmh}/3.6; g.frames.length=0; g.cpu.length=0; g.vehicle.body.setLinvel({x:Math.sin(spot.h)*Math.abs(f),y:0,z:Math.cos(spot.h)*Math.abs(f)},true);
+        const t0=performance.now(); while(g.damage.health===1&&performance.now()-t0<3000)await new Promise(r=>requestAnimationFrame(r)); await new Promise(r=>setTimeout(r,${after * 1000}));
+        ${after < 1 ? 'g.paused=true;' : pole ? '' : 'g.place(100,-6,-1.2); await new Promise(r=>setTimeout(r,700));'} return JSON.stringify({parts:g.damage.parts.join(''),glass:g.damage.glass.join(''),lamps:g.damage.lamps.map(Number).join(''),health:+g.damage.health.toFixed(2),maxFrame:+Math.max(...g.frames).toFixed(1),maxCpu:+Math.max(...g.cpu).toFixed(1),draws:__renderer.stats().drawCalls})`);
+      console.log(n.padEnd(15), info); if (after < 1) await run('__renderer.hud.visible=false; await new Promise(r=>setTimeout(r,60))'); await shot('crash-' + n);
+    }
   } else if (mode === 'keys') {   // справжні натискання клавіш
     const key = (type, code) => send('Input.dispatchKeyEvent', { type, code, key: code }), hold = async (codes, ms) => { for (const c of codes) await key('keyDown', c); await sleep(ms); for (const c of codes) await key('keyUp', c); };
     const st = () => run('const v=__game.vehicle,p=v.pose().p;return {kmh:+(v.speed*3.6).toFixed(0),x:+p.x.toFixed(1),z:+p.z.toFixed(1),cabin:__game.camera.cabin,debug:__game.debug}');

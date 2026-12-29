@@ -1,3 +1,4 @@
+import type { DamageFrame } from '../core/damage.ts';
 import type { Level, Pose, Vec3 } from '../core/types.ts';
 
 /** Межа між грою та рушієм. Гра знає лише цей файл, тому Pixi можна замінити на Three.js. */
@@ -13,6 +14,7 @@ export interface FrameState {
   steer: number;
   braking: boolean;
   speedKmh: number;
+  damage: DamageFrame;
   street: string | null;
   paused: boolean;
   /** Рядки для F3; null = сховано */
