@@ -28,6 +28,8 @@ export class Damage {
   readonly zones = [0, 0, 0, 0, 0];
   private readonly partHits = PARTS.map(() => 0);
   private readonly glassHits = GLASS.map(() => 0);
+  /** Найсильніший удар, найшвидше тертя об стіну й шибки, розбиті за кадр: для звуку */
+  noise = { hit: 0, scrape: 0, panes: 0 };
   private dents: Dent[] = []; private scratches: Scratch[] = []; private sparks: Spark[] = [];
   private readonly debris: Debris;
   private seed = 1;
@@ -42,6 +44,7 @@ export class Damage {
       const under = c.surface === 'ground' && upright && n.y > 0.6;   // черкнули днищем: іскри, але не вм'ятини
       const hard = c.surface !== 'wood', S = D.scratch;
       const count = (hard && slide > S.sparkSlide ? slide * S.sparksPerSlide : 0) + (hard && c.dv > D.minHit ? c.dv * S.sparksPerHit : 0);
+      this.noise.hit = Math.max(this.noise.hit, c.dv); if (slide > S.minSlide) this.noise.scrape = Math.max(this.noise.scrape, slide);
       if (count > 0) this.sparks.push({ p: c.p, n: c.n, vel: c.slide, count: Math.min(S.maxSparks, count) });
       if (under) continue;
       if (slide > S.minSlide) this.scratches.push({ p, n, dir: { x: dir.x / slide, y: dir.y / slide, z: dir.z / slide }, halfW: c.halfW, halfH: c.halfH, length: slide / 60 });
@@ -68,7 +71,7 @@ export class Damage {
     GLASS.forEach((_, i) => {
       this.glassHits[i] += c.dv * (kind === 'roof' ? 0.9 : near(PANE[i], 2.2));
       const s: GlassState = this.glassHits[i] > D.glass.shatter && i > 0 ? 2 : this.glassHits[i] > D.glass.crack ? 1 : 0;
-      if (s > this.glass[i]) this.glass[i] = s;
+      if (s > this.glass[i]) { this.glass[i] = s; this.noise.panes++; }
     });
   }
 
@@ -84,6 +87,8 @@ export class Damage {
     const lost = this.zones.reduce((a, z) => a + z * 0.3, 0) + this.parts.reduce((a: number, s) => a + s * 0.015, 0) + this.glass.reduce((a: number, s) => a + s * 0.01, 0);
     return clamp(1 - lost, 0, 1);
   }
+
+  takeNoise(): Damage['noise'] { const n = this.noise; this.noise = { hit: 0, scrape: 0, panes: 0 }; return n; }
 
   /** Забрати події, накопичені за кроки фізики цього кадру */
   frame(t: number): DamageFrame {

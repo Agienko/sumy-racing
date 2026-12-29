@@ -61,9 +61,9 @@ def broad(seed, lod):
     for i in range(13): a = i * 2.4 + seed; h = -.75 + 1.65 * (i + .5) / 13; k = math.sqrt(max(0, 1 - (h * .92) ** 2)) * q.uniform(.55, .80); tufts.append(((k * wide * math.cos(a), k * wide * math.sin(a), C[2] + h * hz * .82), q.uniform(1.15, 1.75)))
     hold = []   # жмути листя, що вже тримаються купи
     for i in range((260, 90, 26)[lod]):
-        o, R = tufts[i % 13]; e = unit((r.gauss(0, 1), r.gauss(0, 1), r.gauss(.15, 1))); m = r.uniform(.35, 1) ** .5 * (.6 if lod == 0 and i < 39 else 1); p = add(o, tuple(x * R * m for x in e))
-        if lod == 0:   # крайній жмут, біля якого немає сусідів, висів би в повітрі: підтягуємо до середини хмаринки
-            while m > .3 and i >= 39 and sum(math.dist(p, x) < .75 for x in hold) < 2: m *= .85; p = add(o, tuple(x * R * m for x in e))
+        o, R = tufts[i % 13]; e = unit((r.gauss(0, 1), r.gauss(0, 1), r.gauss(.15, 1))); m = r.uniform(.35, 1) ** .5 * (.6 if lod < 2 and i < 39 else 1); p = add(o, tuple(x * R * m for x in e))
+        if lod < 2:   # крайній жмут, біля якого немає сусідів, висів би в повітрі: підтягуємо до середини хмаринки
+            while m > .3 and i >= 39 and sum(math.dist(p, x) < (.75, 1.05)[lod] for x in hold) < 2: m *= .85; p = add(o, tuple(x * R * m for x in e))
             hold.append(p)
         s = (r.uniform(.55, .80), r.uniform(.95, 1.2), 1.8)[lod]
         d = unit(add(unit(add(p, C, -1)), e, .9)); k = min(1, math.sqrt((p[0] / wide) ** 2 + (p[1] / wide) ** 2 + ((p[2] - C[2]) / hz) ** 2)) * .55 + .45 * m

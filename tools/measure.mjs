@@ -1,6 +1,6 @@
 /**
  * Вимірює гру в окремому вікні Chrome з чистим профілем (не чіпає твій профіль).
- *   node tools/measure.mjs <url> <тека для скриншотів> drive|stream|smooth|tour|parts|draws|shots|crash|traffic|keys [--uncapped]
+ *   node tools/measure.mjs <url> <тека для скриншотів> drive|stream|smooth|tour|parts|draws|shots|crash|traffic|people|keys|menu|quality|weak|hitch|sound [--uncapped]
  */
 import { spawn } from 'node:child_process';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -51,6 +51,12 @@ try {
       const rng=(k)=>{const v=rows.slice(60).map(r=>r[k]);return [Math.min(...v).toFixed(2),Math.max(...v).toFixed(2)]};
       return {кадрів:rows.length,макс:mv.toFixed(0),ривків:out.length,up:rng('up'),pitch:rng('pitch'),d:rng('d'),кут:rng('fov'),перші:out.slice(0,40)}`), null, 1));
     }
+  } else if (mode === 'hitch') {   // довгі кадри від першої секунди: що саме в них робилося
+    console.log(await run(`${PILOT} g.paused=false;const out=[],R=__renderer,T0=performance.now();let marks=[];const wrap=(o,k,n)=>{const f=o[k];o[k]=function(...a){const s=performance.now(),r=f.apply(this,a),d=performance.now()-s;if(d>3)marks.push(n+' '+d.toFixed(0));return r}};
+      wrap(R.app,'render','рендер');wrap(R,'refill','refill');wrap(R.far,'update','far');wrap(R,'scatter','scatter');wrap(g.tiles,'update','блоки');wrap(g.traffic,'step','потік');wrap(g.people,'step','люди');wrap(g.physics,'step','фізика');wrap(R.traffic,'update','машини');wrap(R.people,'update','постаті');wrap(R.car,'update','авто');wrap(g,'tick','кадр');
+      const gl=R.app.renderer.gl;if(gl){wrap(gl,'linkProgram','link');wrap(gl,'getProgramParameter','program');wrap(gl,'texImage2D','tex');wrap(gl,'texSubImage2D','texsub');wrap(gl,'bufferData','buf');wrap(gl,'getUniformBlockIndex','ubo')}
+      const dev=R.app.renderer.gpu?.device;if(dev){wrap(dev,'createRenderPipeline','pipeline');wrap(dev,'createShaderModule','shader');wrap(dev.queue,'copyExternalImageToTexture','tex');wrap(dev.queue,'writeBuffer','buf')}
+      let last=performance.now();await new Promise(res=>{const t=n=>{const d=n-last;last=n;if(d>17||marks.length>1)out.push(((n-T0)/1000).toFixed(2)+'c '+d.toFixed(0)+'мс ['+marks.join(', ')+']');marks=[];n-T0<26000?requestAnimationFrame(t):res()};requestAnimationFrame(t)});return out.slice(0,45).join('\\n')`));
   } else if (mode === 'stream') {   // їзда через блоки: Харківський міст і проспект Шевченка, повний газ
     for (const [n, x, z, dx, dz, sec] of [['Харківська', 150, 4, 0.95, 0.3, 19], ['Шевченка', 428, -640, 0.1, -1, 16], ['Псел назад', 480, 158, -0.8, -0.6, 19]]) {
       await place(x, z, `Math.atan2(${dx},${dz})`);
@@ -68,8 +74,8 @@ try {
       await sleep(2200); await shot(n); console.log(n.padEnd(14), JSON.stringify(await run(`const s=__renderer.stats();return {draws:s.drawCalls,...s.byPass,tiles:__game.tiles.count,street:__game.street}`)));
     }
   } else if (mode === 'parts') {
-    await place(...START); const all = { reflections: true, bloom: true, shadows: true, lod: true };
-    for (const [n, q] of [['усе', {}], ['без відбиттів', { reflections: false }], ['без bloom', { bloom: false }], ['без тіней', { shadows: false }], ['без LOD', { lod: false }], ['усе ще раз', {}]])
+    await place(...START); const all = { mirror: 0.5, bloom: true, shadows: 'high', detail: 1, resolution: 1 };
+    for (const [n, q] of [['усе', {}], ['без відбиттів', { mirror: 0 }], ['без bloom', { bloom: false }], ['без тіней', { shadows: null }], ['без LOD', { detail: 9 }], ['усе ще раз', {}]])
       console.log(n.padEnd(15), JSON.stringify(await run(`${FPS} __renderer.setQuality(${JSON.stringify({ ...all, ...q })}); await new Promise(r=>setTimeout(r,1200)); const a=await fps(3); const s=st(); return {fps:a.fps,cpuMs:a.cpuMs,draws:s.draws,canvas:s.canvas}`)));
   } else if (mode === 'draws') {   // з чого складаються виклики малювання
     await place(...START);
@@ -126,9 +132,34 @@ const CASES = [['front-30', 30, 0, 1, 3.0, 1.7, 4.6], ['front-80', 80, 0, 0.14, 
     const key = (type, code) => send('Input.dispatchKeyEvent', { type, code, key: code }), hold = async (codes, ms) => { for (const c of codes) await key('keyDown', c); await sleep(ms); for (const c of codes) await key('keyUp', c); };
     const st = () => run('const v=__game.vehicle,p=v.pose().p;return {kmh:+(v.speed*3.6).toFixed(0),x:+p.x.toFixed(1),z:+p.z.toFixed(1),cabin:__game.camera.cabin,debug:__game.debug}');
     const say = async (n) => console.log(n.padEnd(14), JSON.stringify(await st()));
-    await say('старт'); await hold(['KeyW'], 2500); await say('W 2.5 с'); await hold(['KeyW', 'KeyA'], 500); await say('W+A 0.5 с'); await hold(['Space'], 2500); await say('пробіл 2.5 с');
+    await say('старт'); await hold(['Enter'], 60); await hold(['KeyW'], 2500); await say('W 2.5 с'); await hold(['KeyW', 'KeyA'], 500); await say('W+A 0.5 с'); await hold(['Space'], 2500); await say('пробіл 2.5 с');
     await hold(['KeyR'], 60); await sleep(300); await say('R'); await hold(['ArrowDown'], 1800); await say('стрілка вниз'); await hold(['KeyC'], 60); await hold(['F3'], 60); await sleep(200); await say('C, F3'); await shot('keys-cabin-f3');
     await hold(['Escape'], 60); await sleep(200); const paused = await run('return __game.paused'); await shot('keys-pause'); await hold(['Escape'], 60); await sleep(200); console.log('Esc двічі'.padEnd(14), JSON.stringify([paused, await run('return __game.paused')]));
+  } else if (mode === 'menu') {   // меню клавішами й мишкою, налаштування зберігаються
+    const key = (type, code) => send('Input.dispatchKeyEvent', { type, code, key: code }), tap = async (c) => { await key('keyDown', c); await sleep(60); await key('keyUp', c); await sleep(120); };
+    const say = async (n) => console.log(n.padEnd(20), JSON.stringify(await run(`const g=__game,f=g.menu.frame();return {екран:g.menu.screen,стоїть:g.paused,рядки:f?f.items.map((i,k)=>(k===f.selected?'>':'')+i.label+(i.value?' '+i.value:'')):null,звук:g.speaker.ctx?.state??'немає'}`)));
+    /** Клац по рядку меню: беремо його справжнє місце на екрані */
+    const click = async (i, right = 0.2) => { const p = await run(`const m=__renderer.hud.menu,b=m.rows.children[${i}].getBounds();return {x:b.x+b.width*${right},y:b.y+b.height/2}`); for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await send('Input.dispatchMouseEvent', { type, ...p, button: type === 'mouseMoved' ? 'none' : 'left', clickCount: type === 'mouseMoved' ? 0 : 1 }); await sleep(150); };
+    await say('старт'); await shot('menu-start'); await tap('Escape'); await say('Esc на старті'); await tap('ArrowDown'); await tap('Enter'); await say('налаштування'); await tap('ArrowRight'); await tap('ArrowRight'); await sleep(900); await say('якість середня'); await tap('ArrowDown'); await tap('ArrowLeft'); await say('гучність тихіше'); await shot('menu-settings');
+    await tap('Escape'); await click(0); await say('клац «Їхати»'); await key('keyDown', 'KeyW'); await sleep(2500); await key('keyUp', 'KeyW'); await shot('menu-drive'); await tap('Escape'); await say('пауза'); await shot('menu-pause'); await click(1); await click(0, 0.93); await say('мишкою: якість'); await click(2); await click(0); await say('далі');
+    await send('Page.reload'); await sleep(4000); console.log('після перезавантаження', JSON.stringify(await run('return {якість:__game.settings.quality,гучність:__game.settings.volume}')));
+  } else if (mode === 'quality') {   // кожен рівень: FPS без обмеження екрана (--uncapped), виклики, знімок
+    await place(60, -8, 'Math.atan2(-.9,-.4)');
+    for (const q of [0, 1, 2, 3]) { console.log(q, JSON.stringify(await run(`${FPS} __game.settings.quality=0;__game.setLevel(${q}); await new Promise(r=>setTimeout(r,1500)); const a=await fps(4); return {...a,...st()}`))); await shot(`q${q}`); }
+  } else if (mode === 'weak') {   // чи спрацьовує автоматика: процесор удвічі повільніший, а відеокарті даємо вчетверо більше пікселів
+    await send('Emulation.setCPUThrottlingRate', { rate: 2 });
+    await run('__game.paused=false;__renderer.app.renderer.resize(innerWidth,innerHeight,5)'); await run(PILOT);
+    for (let i = 0; i < 12; i++) { await sleep(3000); console.log(`${(i + 1) * 3} с`.padEnd(6), JSON.stringify(await run('const f=__game.frames.slice(-60);return {fps:+(1000*f.length/f.reduce((a,b)=>a+b,0)).toFixed(0),рівень:__game.quality,полотно:document.querySelector("canvas").width}'))); }
+    await shot('weak');
+  } else if (mode === 'sound') {   // сцена без рендера: 24 с звуку в файл .wav
+    const pcm = await run(`const {Sound}=await import('/src/audio/Sound.ts'),SEC=24,c=new OfflineAudioContext(2,44100*SEC,44100),s=new Sound(c);s.setVolume(7);let v=0;
+      const at=(t)=>{const gas=t<1.5?0:t<11?1:t<13?0:t<15?-1:t<22?.5:0;v=Math.max(0,v+(gas>0?gas*(6-v*.14):gas<0?-8:-.6)*.05);return {dt:.05,paused:t>23,cabin:t>18&&t<21,speed:v,throttle:gas,slip:t>13&&t<14.4?6:0,grounded:true,hit:Math.abs(t-15.5)<.03?3:Math.abs(t-17)<.03?14:0,panes:Math.abs(t-17)<.03?2:0,scrape:t>16&&t<16.8?10:0,ear:{x:0,z:0,rx:1,rz:0},cars:t>3&&t<9?[{id:1,x:-40+(t-3)*13,z:5,v:13}]:[],water:t>21?5:200}};
+      for(let t=.05;t<SEC;t+=.05){const T=t;c.suspend(T).then(()=>{s.update(at(T));c.resume()})}
+      const b=await c.startRendering(),L=b.getChannelData(0),R=b.getChannelData(1),o=new Int16Array(L.length*2);let peak=0,bad=0;for(let i=0;i<L.length;i++){for(const [k,q] of [[0,L[i]],[1,R[i]]]){if(!Number.isFinite(q))bad++;peak=Math.max(peak,Math.abs(q));o[i*2+k]=Math.max(-1,Math.min(1,q))*32767}}
+      const rms=[];for(let t=0;t<SEC;t++){let e=0;for(let i=t*44100;i<(t+1)*44100;i++)e+=L[i]*L[i];rms.push(+(10*Math.log10(e/44100+1e-12)).toFixed(0))}
+      const u=new Uint8Array(o.buffer);let q='';for(let i=0;i<u.length;i+=32768)q+=String.fromCharCode(...u.subarray(i,i+32768));return {peak:+peak.toFixed(2),bad,rms,data:btoa(q)}`);
+    const d = Buffer.from(pcm.data, 'base64'), h = Buffer.alloc(44); h.write('RIFF', 0); h.writeUInt32LE(36 + d.length, 4); h.write('WAVEfmt ', 8); h.writeUInt32LE(16, 16); h.writeUInt16LE(1, 20); h.writeUInt16LE(2, 22); h.writeUInt32LE(44100, 24); h.writeUInt32LE(176400, 28); h.writeUInt16LE(4, 32); h.writeUInt16LE(16, 34); h.write('data', 36); h.writeUInt32LE(d.length, 40);
+    writeFileSync(join(out, 'sound.wav'), Buffer.concat([h, d])); delete pcm.data; console.log(JSON.stringify(pcm));
   } else if (mode.startsWith('eye=')) {   // вільна камера: eye=назва:x,y,z:x,y,z/назва:...
     for (const v of mode.slice(4).split('/')) { const [n, a, b] = v.split(':'), p = (t) => { const [x, y, z] = t.split(',').map(Number); return JSON.stringify({ x, y, z }); }; await run(`__game.autopilot=()=>({throttle:0,steer:0,handbrake:true}); __game.camera.update=()=>({eye:${p(a)},target:${p(b)},fov:50}); await new Promise(r=>setTimeout(r,900))`); await shot(n); }
   } else {   // shots або shots=2,4

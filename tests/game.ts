@@ -1,0 +1,45 @@
+/** Перевірка меню, автоматичної якості, коробки передач для звуку та назв вулиць без браузера */
+import { QUALITY } from '../src/config/quality.ts';
+import { SOUND } from '../src/config/sound.ts';
+import { Gearbox } from '../src/audio/Sound.ts';
+import { crunch, engine, glass, noise } from '../src/audio/synth.ts';
+import type { MiniMapData } from '../src/core/types.ts';
+import { AutoQuality } from '../src/game/AutoQuality.ts';
+import { Menu } from '../src/game/Menu.ts';
+import { Roads } from '../src/game/Roads.ts';
+import { Settings } from '../src/game/Settings.ts';
+import { city, json } from './city.ts';
+
+let failed = 0;
+const check = (name: string, ok: boolean, info: string) => { if (!ok) failed++; console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}: ${info}`); };
+/** cost: тривалість кадру на кожному рівні */
+const ride = (cost: (level: number, t: number) => number, sec: number) => { const a = new AutoQuality(QUALITY.length), log: string[] = []; for (let t = 0; t < sec * 1000; ) { const ms = cost(a.level, t); t += ms; if (a.frame(ms)) log.push(`${(t / 1000).toFixed(0)}с→${a.level}`); } return { a, log }; };
+{ const { log } = ride(() => 16.7, 200); check('60 FPS: якість не чіпаємо', log.length === 0, log.join(' ') || 'без змін'); }
+{ const { log } = ride((_, t) => (Math.floor(t / 16.7) % 40 === 0 ? 45 : 16.7), 100); check('поодинокі довгі кадри не знижують', log.length === 0, log.join(' ') || 'без змін'); }
+{ const { a, log } = ride((l) => [30, 22, 15.5, 11][l], 30); check('слабка відеокарта: знижуємо, доки не стане плавно', a.level === 2 && log.length === 2, log.join(' ')); }
+{ const { a, log } = ride((l) => [30, 22, 15.5, 11][l], 400); check('пробуємо вище лише раз', a.level === 2 && log.length === 4, log.join(' ')); }
+{ const { a, log } = ride((_, t) => (t < 12000 ? 28 : 12), 300); check('завада минула: якість повертається на рівень', a.level < 3 && log.length >= 2, log.join(' ')); }
+{ const { a, log } = ride(() => 33.3, 100); check('екран на 30 Гц: зниження не помогло, повертаємо найкращу', a.level === 0, log.join(' ')); }
+{
+  const s = new Settings(); let changes = 0; const m = new Menu(s, () => 0, () => changes++);
+  check('старт: меню відкрите, місто живе', m.screen === 'start' && !m.frozen, `рядки ${m.frame()!.items.map((i) => i.label).join(', ')}`);
+  m.back(); check('Esc на старті нічого не закриває', m.screen === 'start', `${m.screen}`);
+  m.move(1); m.pick(0); m.pick(1); m.move(1); m.pick(-1); const f = m.frame()!; check('налаштування змінюються', s.quality === 0 && s.volume === 6 && changes === 2, f.items.map((i) => `${i.label} ${i.value ?? ''}`).join(', '));
+  m.back(); m.pick(0, 0); check('«Їхати» закриває', m.screen === null && m.frame() === null, 'їдемо');
+  m.back(); const p = m.frozen; m.pick(0, 1); const q = m.frozen; m.back(); m.back(); check('пауза й налаштування з паузи зупиняють світ', p && q && m.screen === null, 'Esc двічі = їдемо');
+}
+{
+  const g = new Gearbox(); let shifts = 0, last = 0, top = 0; for (let t = 0, v = 0; t < 25; t += 1 / 60) { v = Math.min(37, v + (6 - v * 0.14) / 60); g.update(1 / 60, v, 1); if (g.gear !== last) { shifts++; last = g.gear; } top = Math.max(top, g.rpm); }
+  let hunt = 0; for (let i = 0; i < 600; i++) { g.update(1 / 60, 24 + Math.sin(i / 20) * 0.6, i % 120 < 60 ? 1 : 0.2); if (g.gear !== last) { hunt++; last = g.gear; } }
+  check('розгін: передачі по черзі, оберти в межах', shifts === 4 && top <= SOUND.engine.redline, `перемикань ${shifts}, до ${top.toFixed(0)} об/хв, зайвих на рівній швидкості ${hunt}`);
+}
+{
+  const waves = { 'двигун': engine(1500, 4), 'шум': noise(1, 0.9, 1), 'удар': crunch(11), 'скло': glass(14) }, bad = Object.entries(waves).filter(([, w]) => w.some((v) => !Number.isFinite(v) || Math.abs(v) > 0.951));
+  const seam = (w: Float32Array) => { let step = 0; for (let i = 1; i < w.length; i++) step = Math.max(step, Math.abs(w[i] - w[i - 1])); return Math.abs(w[0] - w[w.length - 1]) <= step; };
+  check('звукові хвилі справні, петлі без клацання', bad.length === 0 && seam(waves['двигун']) && seam(waves['шум']), Object.entries(waves).map(([k, w]) => `${k} ${(w.length / 44100).toFixed(2)} с`).join(', '));
+}
+{
+  const map = json('minimap.json') as MiniMapData, roads = new Roads(city(), map.walks), w = map.walks.filter((q) => q.name === 'Соборна вулиця').flatMap((q) => q.pts), hits = w.filter(([x, z]) => roads.name(x, z) === 'Соборна вулиця').length;
+  check('Соборна зветься Соборною', hits >= w.length - 3, `${hits} з ${w.length} точок; Харківська: ${roads.name(300, 60)}`);
+}
+if (failed) { console.error(`помилок: ${failed}`); process.exit(1); }

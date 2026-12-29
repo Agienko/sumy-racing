@@ -84,7 +84,7 @@ export const wetBit: ShaderBit = {
       refl += sampleMirrorDirect(muv + vec2<f32>(o * blur * 0.2, o * blur * 2.0)).rgb / 6.0;
     }
     let fr = 0.03 + 0.97 * pow(1.0 - max(dot(normal, viewDir), 0.0), 5.0);
-    finalColor += refl * fr * mix(0.42, 1.0, puddle) * material.shine * material.mirrorOn;
+    finalColor += mix(vec3<f32>(0.38, 0.28, 0.26), refl, material.mirrorOn) * fr * mix(0.42, 1.0, puddle) * material.shine;   // без дзеркала калюжа бере колір неба
   }`,
     },
   },
@@ -109,7 +109,7 @@ export const wetBit: ShaderBit = {
       refl += sampleMirrorDirect(muv + vec2(o * blur * 0.2, o * blur * 2.0)).rgb / 6.0;
     }
     float fr = 0.03 + 0.97 * pow(1.0 - max(dot(normal, viewDir), 0.0), 5.0);
-    finalColor += refl * fr * mix(0.42, 1.0, puddle) * material.shine * material.mirrorOn;
+    finalColor += mix(vec3(0.38, 0.28, 0.26), refl, material.mirrorOn) * fr * mix(0.42, 1.0, puddle) * material.shine;
   }`,
     },
   },

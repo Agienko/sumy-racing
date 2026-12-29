@@ -1,11 +1,21 @@
-import type { Level, Street } from '../core/types.ts';
+import type { Level, MiniMapData, Street } from '../core/types.ts';
 
 export interface RoadPoint { x: number; z: number; /** напрям вулиці, одиничний */ dx: number; dz: number; dist: number; street: Street }
 
 /** Осьові лінії вулиць з OpenStreetMap: де найближча дорога і як вона зветься */
 export class Roads {
-  private readonly streets: Street[];
-  constructor(level: Level) { this.streets = level.streets; }
+  private readonly streets: Street[]; private readonly walks: { name: string; pts: [number, number][] }[];
+  constructor(level: Level, walks: MiniMapData['walks'] = []) { this.streets = level.streets; this.walks = walks.flatMap(({ name, pts }) => (name ? [{ name, pts }] : [])); }
+
+  /** Як зветься місце: вулиця або пішохідна вулиця, на якій стоїмо; null = далеко від обох */
+  name(x: number, z: number): string | null {
+    const r = this.nearest(x, z, true), road = r ? r.dist - r.street.width / 2 : Infinity; let best = Math.min(road, 6), name = road < 6 ? r!.street.name : null;
+    for (const w of this.walks) for (let i = 1; i < w.pts.length; i++) {
+      const [ax, az] = w.pts[i - 1], [bx, bz] = w.pts[i], ex = bx - ax, ez = bz - az, t = Math.min(1, Math.max(0, ((x - ax) * ex + (z - az) * ez) / (ex * ex + ez * ez || 1))), d = Math.hypot(ax + ex * t - x, az + ez * t - z) - 4;
+      if (d < best && d < Math.max(road, 0) + 1) { best = d; name = w.name; }
+    }
+    return name;
+  }
 
   nearest(x: number, z: number, onlyNamed = false): RoadPoint | null {
     let best: RoadPoint | null = null;

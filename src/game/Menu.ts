@@ -1,0 +1,49 @@
+import type { MenuFrame } from '../render/api.ts';
+import { QUALITY } from '../config/quality.ts';
+import type { Settings } from './Settings.ts';
+
+type Screen = 'start' | 'pause' | 'settings';
+interface Item { label: string; value?: string; run(dir: number): void }
+
+/** Меню без рендера: які рядки показати й що робить кожен */
+export class Menu {
+  screen: Screen | null = 'start';
+  private from: Screen = 'start'; private at = 0;
+  private readonly settings: Settings; private readonly level: () => number;
+  /** Викликається після кожної зміни налаштувань */
+  private readonly changed: () => void;
+
+  constructor(settings: Settings, level: () => number, changed: () => void) { this.settings = settings; this.level = level; this.changed = changed; }
+
+  /** Чи стоїть світ: на стартовому екрані місто живе далі */
+  get frozen(): boolean { return this.screen === 'pause' || (this.screen === 'settings' && this.from === 'pause'); }
+
+  show(screen: Screen | null): void { if (screen === 'settings' && this.screen) this.from = this.screen; this.screen = screen; this.at = 0; }
+
+  /** Esc: крок назад; зі стартового екрана виходу немає */
+  back(): void {
+    if (this.screen === 'settings') { this.screen = this.from; this.at = 1; }
+    else if (this.screen === 'pause') this.show(null);
+    else if (!this.screen) this.show('pause');
+  }
+
+  private items(): Item[] {
+    const s = this.settings;
+    if (this.screen === 'settings') return [
+      { label: 'Якість', value: s.quality === 'auto' ? `авто (зараз ${QUALITY[this.level()].name})` : QUALITY[s.quality].name, run: (d) => { s.turnQuality(d || 1); this.changed(); } },
+      { label: 'Гучність', value: s.volume ? `${s.volume * 10}%` : 'без звуку', run: (d) => { s.turnVolume(d || (s.volume === 10 ? -10 : 1)); this.changed(); } },
+      { label: 'Назад', run: () => this.back() },
+    ];
+    return [{ label: this.screen === 'start' ? 'Їхати' : 'Їхати далі', run: () => this.show(null) }, { label: 'Налаштування', run: () => this.show('settings') }];
+  }
+
+  move(dir: number): void { const n = this.items().length; this.at = (this.at + dir + n) % n; }
+  hover(i: number): void { if (this.screen && i < this.items().length) this.at = i; }
+  /** dir: 0 = Enter чи клац, -1 і 1 = стрілки: ними змінюють лише значення */
+  pick(dir: number, i = this.at): void { const it = this.screen ? this.items()[i] : undefined; if (it && (it.value !== undefined || dir === 0)) { this.at = i; it.run(dir); } }
+
+  frame(): MenuFrame | null {
+    if (!this.screen) return null;
+    return { title: { start: 'Суми', pause: 'Пауза', settings: 'Налаштування' }[this.screen], subtitle: this.screen === 'start' ? 'вільна їзда' : null, items: this.items().map(({ label, value }) => ({ label, value: value ?? null })), selected: this.at, keys: this.screen !== 'settings' };
+  }
+}

@@ -43,6 +43,9 @@ export interface Level {
   toSun: [number, number, number];
 }
 
+/** Мінікарта: tools/map/minimap.mjs. Контури = x, z, x, z... */
+export interface MiniMapData { walks: { name: string | null; pts: [number, number][] }[]; houses: number[][]; water: number[][] }
+
 /** Стіна: x0, z0, x1, z1, низ, верх. Висоти абсолютні, з рельєфом */
 export type Wall = [number, number, number, number, number, number];
 
