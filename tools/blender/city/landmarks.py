@@ -1,13 +1,14 @@
 """Пам'ятки за фото з input/photos: Спасо-Преображенський і Троїцький собори, Воскресенська церква з дзвіницею.
 Плани з OpenStreetMap; висоти з OSM, де вони є, решта оцінена за пропорціями на фото (див. NOTES.md)."""
 import math
+import sights
 from geo import Geo, lin
 from props import add, box, lathe, tube, unit, TAU
 
 class Kit:
     """Одна пам'ятка. Гладкі стіни мають місце в карті світла, дрібний декор бере світло найближчої стіни."""
     def __init__(s, atlas, density, detail, tess, z):
-        s.atlas, s.den, s.detail, s.tess, s.z = atlas, density, detail, tess, z; s.W, s.R, s.G, s.O = Geo(), Geo(), Geo(), Geo(); s.faces, s.proxy, s.glow = [], [], []
+        s.atlas, s.den, s.detail, s.tess, s.z = atlas, density, detail, tess, z; s.W, s.R, s.G, s.O, s.P = Geo(), Geo(), Geo(), Geo(), Geo(); s.faces, s.proxy, s.glow = [], [], []
     def face(s, p):
         """Найближча до точки стіна"""
         def far(f):
@@ -104,8 +105,7 @@ class Kit:
     def stairs(s, c, ang, w, n, front, z, col):
         for i in range(n): d = .34 * (n - i); h = z * (i + 1) / n; box(s.W, (c[0] + math.cos(ang) * (front + d / 2), c[1] + math.sin(ang) * (front + d / 2), h / 2 - 1), (d / 2, w / 2 + (n - i) * .12, h / 2 + 1), col, ang, s.L)
     def out(s):
-        for g in (s.O,): pass
-        return dict(plaster=s.W, roof=s.R, glass=s.G, gold=s.O)
+        return dict(plaster=s.W, roof=s.R, glass=s.G, gold=s.O, water=s.P)
 
 def spaced(L, step, m=.8):
     n = max(1, int((L - 2 * m) // step)); return [(L - (n - 1) * step) / 2 + i * step for i in range(n)]
@@ -241,8 +241,8 @@ def bell(k, b):
     sq = [F(u * 2.6 - 6.0, v * 2.8) for u, v in ((-1, -1), (1, -1), (1, 1), (-1, 1))]; q = k.ring(sq, 0, 4.4, pale); k.cornice(q, 4.4, white, .5); T = k.top(sq); ap = (*F(-6, 0), 6.4); k.tris([((*sq[i], 4.4), (*sq[(i + 1) % 4], 4.4), ap) for i in range(4)], T, teal)
     for f in q: k.window(f, f[7] / 2, 1.4, .9, 1.8, trim=white)
 
-KINDS = dict(spaso=spaso, troitsky=troitsky, voskr=voskr, bell=bell)
+KINDS = dict(spaso=spaso, troitsky=troitsky, voskr=voskr, bell=bell, **sights.KINDS)
 def build(b, atlas, density, detail, tess, z):
     k = Kit(atlas, density, detail, tess, z); KINDS[b['landmark']](k, b); up = lambda p: (p[0], p[1], p[2] + z)
-    for g in (k.W, k.R, k.G, k.O): g.p = [up(p) for p in g.p]
+    for g in (k.W, k.R, k.G, k.O, k.P): g.p = [up(p) for p in g.p]
     k.proxy = [(q[0], q[1], q[2] + z, q[3] + z, q[4]) if len(q) == 5 else ([tuple(map(up, t)) for t in q[0]], q[1], q[2]) for q in k.proxy]; k.glow = [up(p) for p in k.glow]; return k

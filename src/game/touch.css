@@ -1,0 +1,22 @@
+/* Екранне керування. --safe-* задано в index.html: вирізи й заокруглення екрана */
+#touch { --ink: #fff3e2; position: fixed; inset: 0; pointer-events: none; color: var(--ink); font: 600 13px system-ui, sans-serif; }
+#touch[hidden] { display: none; }
+#touch, #touch * { box-sizing: border-box; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
+#touch svg { width: 26px; height: 26px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; display: block; pointer-events: none; }
+#touch button { font: inherit; color: inherit; margin: 0; padding: 0; border: 1.5px solid rgb(255 243 226 / 0.4); background: rgb(23 20 28 / 0.5); pointer-events: auto; }
+#touch button.on, #touch .tools button:active { background: rgb(255 176 114 / 0.85); color: #2a1c14; }
+
+#touch .wheel { position: absolute; left: calc(var(--safe-left) + 18px); bottom: calc(var(--safe-bottom) + 28px); width: min(210px, 45vw); height: 84px; border-radius: 42px; border: 1.5px solid rgb(255 243 226 / 0.4); background: rgb(23 20 28 / 0.5); display: flex; align-items: center; justify-content: space-between; padding: 0 12px; pointer-events: auto; }
+/* палець може промахнутися: зона дотику більша за малюнок */
+#touch .wheel::before { content: ''; position: absolute; inset: -44px -12px -28px -18px; }
+#touch .wheel i { opacity: 0.75; pointer-events: none; }
+#touch .wheel b { position: absolute; left: calc(50% - 33px); top: 7.5px; width: 66px; height: 66px; border-radius: 50%; background: rgb(255 243 226 / 0.55); pointer-events: none; }
+#touch .wheel.on b { background: rgb(255 176 114 / 0.9); }
+
+#touch .pedals { position: absolute; right: calc(var(--safe-right) + 18px); bottom: calc(var(--safe-bottom) + 28px); display: grid; grid-template-columns: repeat(2, min(82px, 20vw)); grid-template-rows: 50px 96px; gap: 10px; }
+#touch .pedals button { border-radius: 18px; }
+#touch .hand { grid-column: 1 / 3; }
+
+#touch .tools { position: absolute; right: calc(var(--safe-right) + 12px); top: calc(var(--safe-top) + 12px); display: flex; gap: 10px; }
+#touch .tools button { width: 48px; height: 48px; border-radius: 50%; display: grid; place-items: center; }
+@media (orientation: portrait) { #touch .tools { flex-direction: column-reverse; } }

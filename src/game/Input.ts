@@ -1,9 +1,11 @@
 import type { DriveInput } from '../physics/Vehicle.ts';
+import { Touch } from './Touch.ts';
 
-/** Клавіатура за фізичними клавішами, тож українська розкладка не заважає */
+/** Клавіатура за фізичними клавішами, тож українська розкладка не заважає, і екранні кнопки */
 export class Input {
   private readonly down = new Set<string>();
   private readonly pressed = new Set<string>();
+  readonly touch = new Touch((code, on) => { if (on) this.down.add(code); else this.down.delete(code); }, (code) => this.pressed.add(code));
 
   constructor() {
     const used = /^(Key[WASDCR]|Arrow\w+|Space|F3|Escape|Enter|NumpadEnter)$/;
@@ -21,7 +23,7 @@ export class Input {
   }
 
   drive(): DriveInput {
-    return { throttle: this.axis(['KeyW', 'ArrowUp'], ['KeyS', 'ArrowDown']), steer: this.axis(['KeyA', 'ArrowLeft'], ['KeyD', 'ArrowRight']), handbrake: this.down.has('Space') };
+    return { throttle: this.axis(['KeyW', 'ArrowUp'], ['KeyS', 'ArrowDown']), steer: this.axis(['KeyA', 'ArrowLeft'], ['KeyD', 'ArrowRight']) || this.touch.steer, handbrake: this.down.has('Space') };
   }
 
   /** Забути натискання, наприклад після паузи */

@@ -7,6 +7,7 @@ import type { MiniMapData } from '../src/core/types.ts';
 import { AutoQuality } from '../src/game/AutoQuality.ts';
 import { Menu } from '../src/game/Menu.ts';
 import { Roads } from '../src/game/Roads.ts';
+import { steerAt } from '../src/game/Touch.ts';
 import { Settings } from '../src/game/Settings.ts';
 import { city, json } from './city.ts';
 
@@ -41,5 +42,9 @@ const ride = (cost: (level: number, t: number) => number, sec: number) => { cons
 {
   const map = json('minimap.json') as MiniMapData, roads = new Roads(city(), map.walks), w = map.walks.filter((q) => q.name === 'Соборна вулиця').flatMap((q) => q.pts), hits = w.filter(([x, z]) => roads.name(x, z) === 'Соборна вулиця').length;
   check('Соборна зветься Соборною', hits >= w.length - 3, `${hits} з ${w.length} точок; Харківська: ${roads.name(300, 60)}`);
+}
+{
+  const xs = [-1, -0.5, -0.05, 0, 0.05, 0.5, 1], out = xs.map(steerAt);
+  check('сенсорне кермо: ліворуч додатне, середина нерухома, краї повні', out[0] === 1 && out[6] === -1 && out[2] === 0 && out[4] === 0 && out[1] > 0.2 && out[1] < 0.5 && out[1] === -out[5], out.map((v) => v.toFixed(2)).join(' '));
 }
 if (failed) { console.error(`помилок: ${failed}`); process.exit(1); }

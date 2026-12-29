@@ -70,7 +70,7 @@ export class Game {
     this.traffic.fill(this.player(0));
     this.people = createPeople(level, people, physics, this.traffic, this.seen);
     this.people.fill(this.me);
-    renderer.onMenu((i, dir) => { this.menu.pick(dir, i); this.input.clear(); }, (i) => this.menu.hover(i));
+    renderer.onMenu((i, dir) => { this.menu.pick(dir, i); this.input.clear(); if (!this.menu.screen) this.input.touch.fullscreen(); }, (i) => this.menu.hover(i));
     this.apply();
   }
 
@@ -137,6 +137,7 @@ export class Game {
     const start = performance.now(), dt = Math.min(ms / 1000, 0.1);
     if (this.input.take('Escape')) { this.menu.back(); this.input.clear(); }
     if (this.menu.screen) { const k = this.input.menu(); if (k.move) this.menu.move(k.move); if (k.turn) this.menu.pick(k.turn); if (k.pick) this.menu.pick(0); if (!this.menu.screen) this.input.clear(); }
+    this.input.touch.show(!this.menu.screen);
     if (!this.paused && this.settings.quality === 'auto' && this.auto.frame(ms)) this.setLevel(this.auto.level);
     if (this.input.take('F3')) this.debug = !this.debug;
     if (!this.paused) {
@@ -174,7 +175,7 @@ export class Game {
       braking: drive.handbrake || (drive.throttle < 0 && v.speed > 0.5), speedKmh: Math.abs(v.speed) * 3.6, damage: this.damage.frame(t),
       traffic: this.traffic.cars.map((c) => ({ id: c.id, model: c.model, paint: c.paint, pose: mixPose(c.last, c.pose, t), spin: c.spin, steer: c.steer, braking: c.mode !== 'drive' || c.accel < -0.7 || c.v < 0.15, blink: this.traffic.blink(c) })),
       people: this.people.list.map((p) => personFrame(p, t)),
-      trafficDents: this.bodies.takeDents(), signals: this.traffic.signals.state, street: this.street, menu: this.menu.frame(), debug: this.debug ? this.lines : null,
+      trafficDents: this.bodies.takeDents(), signals: this.traffic.signals.state, street: this.street, menu: this.menu.frame(), touch: this.input.touch.on, debug: this.debug ? this.lines : null,
     });
     this.cpu.push(performance.now() - start);
     this.frames.push(ms);

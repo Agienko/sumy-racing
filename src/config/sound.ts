@@ -11,10 +11,10 @@ export const SOUND = {
     shift: 0.22,
   },
   /** Шини по мокрому: гул і шипіння води, сила на швидкості full. */
-  tyres: { roll: 0.2, hiss: 0.17, full: 34 },
+  tyres: { roll: 0.2, hiss: 0.1, full: 34 },
   /** Ковзання: починається від slip м/с убік. */
   skid: { volume: 0.32, slip: 1.6, full: 7 },
-  wind: 0.16,
+  wind: 0.09,
   /** Удари: тихіші за minHit не чутно, найгучніші від fullHit. */
   crash: { volume: 0.95, minHit: 0.8, fullHit: 14 },
   scrape: 0.3, glass: 0.4,

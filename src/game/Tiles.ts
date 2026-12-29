@@ -34,9 +34,12 @@ export class Tiles {
     } finally { this.busy--; }
   }
 
+  /** Блоки, потрібні на старті */
+  first(x: number, z: number): string[] { return this.wanted(x, z, STREAM.load); }
+
   /** Перше завантаження: чекаємо все довкола старту */
   async start(x: number, z: number): Promise<void> {
-    await Promise.all(this.wanted(x, z, STREAM.load).map((k) => this.load(k)));
+    await Promise.all(this.first(x, z).map((k) => this.load(k)));
     this.finish();
   }
 

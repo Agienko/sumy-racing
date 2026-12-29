@@ -100,6 +100,7 @@ def ground_of(tile, gl):
             for a, b in zip(P, P[1:]):
                 if tileOf((a[0] + b[0]) / 2, (a[1] + b[1]) / 2) != tile: continue
                 L = math.dist(a, b); za, zb = Z(a), Z(b); face(a, b, za - th, zb - th, za + .14, zb + .14, conc, True); A = math.atan2(b[1] - a[1], b[0] - a[0]); one3 = lambda p: one(p); c = ((a[0] + b[0]) / 2 - math.sin(A) * .15, (a[1] + b[1]) / 2 + math.cos(A) * .15)
+                if d['rail'] == 'iron': iron_rail(K, a, b, za + .14, zb + .14, one); rails.append([*X(a), *X(b), round(min(za, zb), 2), round(max(za, zb) + 1.3, 2)]); continue
                 for h, w_ in ((1.08, .05), (.62, .025), (.3, .025)): props.box(K, (*c, (za + zb) / 2 + h), (L / 2 + .02, .035, w_), steel, A, one3)
                 props.box(K, (a[0] - math.sin(A) * .15, a[1] + math.cos(A) * .15, za + .56), (.045, .045, .54), steel, A, one3); rails.append([*X(a), *X(b), round(min(za, zb), 2), round(max(za, zb) + 1.1, 2)])
         if tileOf(*[(d['a'][k] + d['b'][k]) / 2 for k in (0, 1)]) == tile:   # низ і опори
@@ -110,7 +111,37 @@ def ground_of(tile, gl):
             for i in range(1, n + 1):
                 t = d['L'] * i / (n + 1); near = [-(p[0] - d['a'][0]) * d['u'][1] + (p[1] - d['a'][1]) * d['u'][0] for a, b in zip(o, o[1:] + o[:1]) for p in [[a[k] + (b[k] - a[k]) * j / 8 for k in (0, 1)] for j in range(9)] if abs(T(p) - t) < 5] or vs
                 for f in ((.2, .5, .8) if max(near) - min(near) > 12 else (.5,)): vv = min(near) + (max(near) - min(near)) * f; c = (d['a'][0] + d['u'][0] * t - d['u'][1] * vv, d['a'][1] + d['u'][1] * t + d['u'][0] * vv); top = Z(c) - th; bot = min(H(c), -99 if deckAt(c) is None else H(c)) - 3; props.box(K, (*c, (top + bot) / 2), (.6, 1.6 if len(vs) > 4 and not d['foot'] else .5, (top - bot) / 2), conc, math.atan2(d['u'][1], d['u'][0]), lambda p: one(p))
+    for line in D['parapets']:   # набережна: кам'яний бортик і поруччя, щоб не з'їхати в річку
+        stone, steel = lin('#9b978d'), lin('#2f3436')
+        for a, b in zip(line, line[1:]):
+            if tileOf((a[0] + b[0]) / 2, (a[1] + b[1]) / 2) != tile or math.dist(a, b) < .05: continue
+            d = deckAt(((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)); za, zb = [min(H(p), float(deckZ(d, *p)) - .9) if d else H(p) for p in (a, b)]; za += HIGH; zb += HIGH
+            if d and float(deckZ(d, *a)) - 1 < za + 1.2: continue   # під самим мостом місця немає, там стоїть його опора
+            L = math.dist(a, b); A = math.atan2(b[1] - a[1], b[0] - a[0]); n = (-math.sin(A) * .2, math.cos(A) * .2); P = lambda p, s, z: (p[0] + n[0] * s, p[1] + n[1] * s, z); l = [one(a), one(b), one(b), one(a)]; nz = lambda s: (n[0] * 5 * s, n[1] * 5 * s, 0)
+            for q, m in (([P(a, -1, za - .4), P(b, -1, zb - .4), P(b, -1, zb + .5), P(a, -1, za + .5)], nz(-1)), ([P(b, 1, zb - .4), P(a, 1, za - .4), P(a, 1, za + .5), P(b, 1, zb + .5)], nz(1)), ([P(a, -1, za + .5), P(b, -1, zb + .5), P(b, 1, zb + .5), P(a, 1, za + .5)], (0, 0, 1))): K.poly(q, [(0, 0), (L * .5, 0), (L * .5, .45), (0, .45)], l, stone, m)
+            for h in (.72, 1.08): beam(K, (*a, za + h), (*b, zb + h), .035 if h > 1 else .022, .035 if h > 1 else .022, steel, one)
+            props.box(K, (*a, za + .8), (.035, .035, .32), steel, A, one); m = ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2); top = max(max(za, zb) + 1.5, max(H((m[0] + n[0] * s, m[1] + n[1] * s)) for s in range(-70, 71, 10)) + 1.8)   # з насипу машина летить над поруччям, тому невидима стінка сягає верху схилу за 14 м
+            rails.append([*X(a), *X(b), round(min(za, zb) - .5, 2), round(min(top, float(deckZ(d, *m)) - .4) if d else top, 2)])
     return ground, solid, rails, kerbs
+def beam(G, a, b, w, h, col, one):
+    """Брус між двома точками, верх іде за схилом"""
+    L = math.dist(a[:2], b[:2]) or 1; n = (-(b[1] - a[1]) / L, (b[0] - a[0]) / L); P = lambda p, s, t: (p[0] + n[0] * w * s, p[1] + n[1] * w * s, p[2] + h * t); l = [one(a), one(b), one(b), one(a)]
+    for (s0, t0), (s1, t1), m in (((-1, -1), (-1, 1), (-n[0], -n[1], 0)), ((1, 1), (1, -1), (*n, 0)), ((-1, 1), (1, 1), (0, 0, 1)), ((1, -1), (-1, -1), (0, 0, -1))): G.poly([P(a, s0, t0), P(b, s0, t0), P(b, s1, t1), P(a, s1, t1)], [(0, 0)] * 4, l, col, m)
+def iron_rail(G, a, b, za, zb, one):
+    """Чавунна огорожа Харківського мосту за фото: стовпчик із кулею, важкий поручень, смуга завитків, переплетені арки з розетками"""
+    c = lin('#26282b'); L = math.dist(a, b); u = ((b[0] - a[0]) / L, (b[1] - a[1]) / L); n = (-u[1], u[0]); A = math.atan2(u[1], u[0]); o = .15; l = one(((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)); f = lambda p: l
+    Q = lambda t, z, s=0.: (a[0] + u[0] * t + n[0] * (o + s), a[1] + u[1] * t + n[1] * (o + s), za + (zb - za) * t / L + z)
+    def strip(p, w):   # пласка смужка вздовж ламаної (t, z), видима з обох боків
+        for (t0, z0), (t1, z1) in zip(p, p[1:]):
+            e = math.hypot(t1 - t0, z1 - z0) or 1; dt, dz = -(z1 - z0) / e * w, (t1 - t0) / e * w
+            for s in (1, -1): q = [Q(t0 - dt, z0 - dz, .012 * s), Q(t1 - dt, z1 - dz, .012 * s), Q(t1 + dt, z1 + dz, .012 * s), Q(t0 + dt, z0 + dz, .012 * s)]; G.poly(q[::-s], [(0, 0)] * 4, [l] * 4, c, (n[0] * s, n[1] * s, 0))
+    p = Q(0, 0); props.box(G, (p[0], p[1], p[2] + .56), (.075, .075, .56), c, A, f); props.box(G, (p[0], p[1], p[2] + 1.14), (.11, .11, .025), c, A, f); props.lathe(G, (p[0], p[1], p[2] + 1.16), [(.04, 0), (.05, .04), (.1, .1), (.1, .17), (.055, .24), (1e-5, .26)], 8, c, f, False)
+    for z, w, h in ((1.04, .075, .05), (.95, .03, .015), (.74, .03, .015), (.1, .035, .025)): beam(G, Q(0, z), Q(L, z), w, h, c, f)
+    k = max(3, round((L - .16) / .3)); s = (L - .16) / k; arc = lambda x, r, z, h, m, t0=0., t1=math.pi: [(x - r * math.cos(t0 + (t1 - t0) * i / m), z + h * math.sin(t0 + (t1 - t0) * i / m)) for i in range(m + 1)]
+    for i in range(k):
+        x = .08 + s * (i + .5); strip(arc(x, s * .34, .845, .075, 7, .5, 6.0), .012); strip([(x + s * .3, .81), (x + s * .5, .9)], .012)   # завиток
+        strip(arc(x + s / 2, s, .12, .62, 8) if i < k - 1 else arc(x, s / 2, .12, .62, 6), .016)   # арка на два кроки: сусідні переплітаються
+        for e in (.02, -.02): v = [Q(x + .055 * math.cos(math.pi * j / 4), .36 + .055 * math.sin(math.pi * j / 4), e) for j in range(8)]; G.poly(v if e < 0 else v[::-1], [(0, 0)] * 8, [l] * 8, c, (n[0] * (1 if e > 0 else -1), n[1] * (1 if e > 0 else -1), 0))
 def cut(v, t):
     """Ділить трикутники палуби по межах блоків (межі вздовж x та y)"""
     out = []
@@ -276,7 +307,7 @@ if BASE:
     st = Stage(city.glow); st.focus((VX0, VY0, VX1, VY1), 0, None); o = target_mesh((VX0, VY0, VX1, VY1), uv, city.proxy, atlas.uv); skirt_mesh(city.skirts); st.target(o, W, Hh); log('scene', len(st.lights), 'lights')
     P = {}
     for n, a in (('sky', (1, 0, 0, True, True, SPP)), ('lamps', (0, 1, 0, True, True, SPP)), ('bounce', (0, 0, 1, False, True, SPP)), ('sun', (0, 0, 1, True, False, 32))): P[n] = st.bake(*a); log(n, 'p99 %.2f' % np.percentile(P[n], 99))
-    tot = P['sky'] + P['lamps'] + P['bounce'] * WARM; S = float(np.clip(np.percentile(tot, 99.8), 1.5, 4)); textures.save(bpy, OUT, 'base_light', srgb(np.clip(tot / S, 0, 1))); textures.save(bpy, OUT, 'base_sun', srgb(np.clip(P['sun'], 0, 1)))
+    tot = P['sky'] + P['lamps'] + P['bounce'] * WARM; S = level['lightScale'] if 'keep' in argv else float(np.clip(np.percentile(tot, 99.8), 1.5, 4)); textures.save(bpy, OUT, 'base_light', srgb(np.clip(tot / S, 0, 1))); textures.save(bpy, OUT, 'base_sun', srgb(np.clip(P['sun'], 0, 1)))
     # проба для рухомих об'єктів: світло ліхтарів (RGB) і сонце (A), 1 піксель на 2 м
     pw, ph = 1024, 1024; dn = lambda a: (lambda q: (q[::2, ::2] + q[1::2, ::2] + q[::2, 1::2] + q[1::2, 1::2]) / 4)(a[:, :S0]); px, py = np.meshgrid(VX0 + (np.arange(pw) + .5) * 2, VY0 + 2048 - (np.arange(ph) + .5) * 2); NL = (LAND.normal(px, py) @ np.array(sun_dir))[..., None]
     la, su = dn(P['lamps']), dn(P['sun']).mean(-1, keepdims=True) / np.maximum(NL, .06); PS = 2.0; np.clip(np.concatenate([np.sqrt(np.clip(la / PS, 0, 1)), np.clip(su, 0, 1)], -1) * 255, 0, 255).astype(np.uint8).tofile(os.path.join(OUT, 'probe.bin'))
@@ -308,7 +339,15 @@ for ti, tj in names:
     geo.write_glb(os.path.join(OUT, name + '_ground.glb'), {'ground': {**ground, **(dict(foliage=beds) if beds.k else {})}}); size = geo.write_glb(os.path.join(OUT, name + '_city.glb'), {f'{c}_hi': m for c, m in city.hi.items()}) if city.hi else 0
     # дані для фізики: стіни, підвищена земля, точна земля біля води, перила
     midt = lambda a, b: tileOf((a[0] + b[0]) / 2, (a[1] + b[1]) / 2) == (ti, tj)
-    walls = [[*X(a), *X(b), round(x['zb'] + x['base'] if x['base'] >= .1 else x['gmin'] - .5, 2), round(x['zb'] + x['wall'] + x.get('rise', 0) * .5, 2)] for x in D['buildings'] for r in x['pts'] for a, b in zip(r, r[1:] + r[:1]) if midt(a, b) and math.dist(a, b) > .05]
+    def solid_walls(x):
+        """Стіни будинку для фізики: відрізок, низ, верх. Проїзд лишає від стіни боки й перемичку"""
+        z0, z1 = x['zb'] + x['base'] if x['base'] >= .1 else x['gmin'] - .5, x['zb'] + x['wall'] + x.get('rise', 0) * .5; E = [(a, b, z0, z1) for r in x['pts'] for a, b in zip(r, r[1:] + r[:1]) if math.dist(a, b) > .05]
+        if 'passage' not in x: return E
+        top = x['zb'] + x['passage']['top']; out = [(a, b, z0, top) for a, b in x['passage']['cut']]
+        for a, b, *_ in E:
+            L = math.dist(a, b); g = buildings.gap(x, a, b); P = lambda t: tuple(a[k] + (b[k] - a[k]) * t / L for k in (0, 1)); out += [(a, b, z0, z1)] if not g else [q for q in ((a, P(g[0]), z0, z1), (P(g[1]), b, z0, z1), (P(g[0]), P(g[1]), top, z1)) if math.dist(q[0], q[1]) > .05]
+        return out
+    walls = [[*X(a), *X(b), round(z0, 2), round(z1, 2)] for x in D['buildings'] for a, b, z0, z1 in solid_walls(x) if midt(a, b)]
     lv, li = [], []
     for q in ('kerb', 'plaza', 'walk', 'grass', 'beds'):
         v, t = pick(*tris_of(D['ground'][q]), (ti, tj))
@@ -319,7 +358,8 @@ for ti, tj in names:
     if not st: st = Stage([]); mesh('O', *proxyAll, None, [mat('o', bm)]); skirt_mesh(skirtsAll); v, t = grid((VX0, VY0, VX1, VY1), -.25); mesh('L', v, t, None, [mat('l', gm)])
     base_spots = st.spots; st.spots = base_spots + [(*p, 46, (1, .64, .32), .4) for p in city.glow]; st.focus(rect, 60, [(ti + a, tj + b) for a in (-1, 0, 1) for b in (-1, 0, 1)]); st.spots = base_spots
     # спрощені стіни цього блоку заважають докладним: ховаємо їх, зсунувши ціль на 2 см назовні не вийде, тож будинки блоку просто вилучаємо з копії
-    keep = bpy.data.objects['O']; pv, pf = proxyAll; c = [sum(pv[i][k] for i in q) / len(q) for q in pf for k in (0, 1)]; hide = [i for i in range(len(pf)) if tileOf(c[2 * i], c[2 * i + 1]) == (ti, tj) and nearplay((math.floor(c[2 * i] / CE), math.floor(c[2 * i + 1] / CE)))]
+    keep = bpy.data.objects['O']; pv, pf = proxyAll; c = [sum(pv[i][k] for i in q) / len(q) for q in pf for k in (0, 1)]; home = lambda x, y: tileOf(*AC) if math.dist((x, y), AC) < 4.5 else tileOf(x, y)   # Альтанка стоїть на межі блоків, але вся належить одному: інакше її спрощена копія з-за межі затуляє світло
+    hide = [i for i in range(len(pf)) if home(c[2 * i], c[2 * i + 1]) == (ti, tj) and nearplay((math.floor(c[2 * i] / CE), math.floor(c[2 * i + 1] / CE)))]
     bpy.data.objects.remove(keep); hs = set(hide); mesh('O', pv, [q for i, q in enumerate(pf) if i not in hs], None, [mat('o', bm)])
     o = target_mesh(rect, uv, city.proxy, atlas.uv); st.target(o, W, GS); lit = st.bake(1, 1, 0, True, True, SPP); bounce = st.bake(0, 0, 1, False, True, SPP); sun = st.bake(0, 0, 1, True, False, 24)
     textures.save(bpy, OUT, name + '_light', srgb(np.clip((lit + bounce * WARM) / SCALE_L, 0, 1))); textures.save(bpy, OUT, name + '_sun', srgb(np.clip(sun, 0, 1))); bpy.data.objects.remove(o); bpy.data.images.remove(st.im); log(name, 'baked', len(st.lights), 'lights')

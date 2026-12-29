@@ -114,7 +114,8 @@ def altanka(C, atlas, proxy):
     rt = atlas.rect(9, 9, 6); proxy.append(([((C[0] + x0, C[1] + y0, 6.6), (C[0] + x1, C[1] + y1, 6.6), (C[0] + x2, C[1] + y2, 6.6)) for x0, y0, x1, y1, x2, y2 in [(0, 0, 4.3 * math.cos(A0 + TAU * i / 8), 4.3 * math.sin(A0 + TAU * i / 8), 4.3 * math.cos(A0 + TAU * (i + 1) / 8), 4.3 * math.sin(A0 + TAU * (i + 1) / 8)) for i in range(8)]], rt, (C[0] - 4.5, C[1] - 4.5, 9, 9)))
     def L(p):
         x, y = p[0] - C[0], p[1] - C[1]; i = int(((math.atan2(y, x) - A0) % TAU) / (TAU / 8)) % 8; t = ((math.atan2(y, x) - A0) % TAU) / (TAU / 8) - i; return (rects[i], min(.97, max(.03, t)), min(.97, max(.02, p[2] / 6.6)))
-    LT = lambda p: (rt, (p[0] - C[0] + 4.5) / 9, (p[1] - C[1] + 4.5) / 9)
+    def LT(p):   # світло даху пораховане лише всередині восьмикутника; звис бере його з краю, інакше край чорний
+        x, y = p[0] - C[0], p[1] - C[1]; k = min(1, 3.7 / (math.hypot(x, y) or 1)); return rt, (x * k + 4.5) / 9, (y * k + 4.5) / 9
     pol = lambda r, a, z: (C[0] + r * math.cos(a), C[1] + r * math.sin(a), z); c0 = (*C, 0)
     lathe(W, c0, [(4.02, 0), (4.02, .33)], 8, stone, L, False, A0, True)
     for k in range(3): z = .33 + k * .26; lathe(W, c0, [(3.86, z), (3.86, z + .03), (3.92, z + .035), (3.92, z + .26)], 8, stone, L, False, A0, True)
@@ -170,4 +171,13 @@ def altanka(C, atlas, proxy):
     f = F[step]; o = (math.cos(f), math.sin(f)); s = (-o[1], o[0]); E = lambda d, t, z: (C[0] + o[0] * d + s[0] * t, C[1] + o[1] * d + s[1] * t, z); base = 4.02 * math.cos(TAU / 16); st = lin('#a5a39c')
     for i in range(6): z = 1.02 - i * .17; box(W, E(base + .30 * i / 2 + .15 - .3, 0, z / 2), (.30 * (i + 1) / 2 + .15, 1.15, z / 2), tuple(v * .5 for v in st), f, L); box(W, E(base + .30 * (i + 1) - .15, 0, z - .015), (.17, 1.15, .02), lin('#d8d6cf'), f, L)
     for t in (-1.42, 1.42): box(W, E(base + .45, t, .61), (.62, .28, .61), stone, f, L); box(W, E(base + 1.6, t, .26), (.62, .28, .26), stone, f, L)
+    # кутова вершина належить двом граням; якщо вершини одного полотна візьмуть світло з різних, воно розтягнеться через чужі місця карти світла й вийде смугастим
+    num = {id(r): i for i, r in enumerate(rects)}
+    for g in (W, K):
+        starts = sorted(set(g.i[::3])) + [g.k]
+        for k0, k1 in zip(starts, starts[1:]):
+            l = g.l[k0:k1]
+            if any(len(e) != 3 or id(e[0]) not in num for e in l) or len({id(e[0]) for e in l}) < 2: continue
+            m = [sum(p[k] for p in g.p[k0:k1]) / (k1 - k0) - C[k] for k in (0, 1)]; face = int(((math.atan2(m[1], m[0]) - A0) % TAU) / (TAU / 8)) % 8
+            g.l[k0:k1] = [(rects[face], {0: t, 1: .97, 7: .03}.get((num[id(r)] - face) % 8, .5), h) for r, t, h in l]
     return dict(plaster=W, roof=R, lace=K), dict(step=f, base=base)

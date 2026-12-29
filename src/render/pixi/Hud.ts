@@ -46,6 +46,7 @@ export class Hud extends Container {
   private readonly debugBack = new Graphics();
   readonly menu = new MenuView();
   private map: MiniMap | null = null;
+  private touch = false; private w = 0; private h = 0;
 
   constructor() {
     super();
@@ -63,20 +64,35 @@ export class Hud extends Container {
   }
 
   layout(w: number, h: number): void {
+    this.w = w; this.h = h;
+    this.menu.layout(w, h);
+    const { touch, map } = this, k = touch ? 0.62 : 1;
+    map?.scale.set(k); this.car.scale.set(touch ? 0.72 : 1); this.speed.scale.set(touch ? 0.75 : 1); this.street.scale.set(touch ? 0.85 : 1); this.credit.scale.set(touch ? 0.75 : 1);
+    this.speed.anchor.set(touch ? 0.5 : 1, touch ? 0 : 1);
+    if (touch) {
+      // низ екрана віддано кнопкам, тож усе вгорі; на вузькому екрані вулиця й швидкість під картою
+      const css = getComputedStyle(document.documentElement), safe = (side: string) => parseFloat(css.getPropertyValue(`--safe-${side}`)) || 0;
+      const left = safe('left') + 14, top = safe('top') + 16, size = RADIUS * 2 * k, y = w < h ? top + size + 14 : top - 4;
+      map?.position.set(left + size / 2, top + size / 2);
+      this.car.position.set(left + size + 34, top + 42);
+      this.street.position.set(w / 2, y); this.speed.position.set(w / 2, y + 22);
+      this.credit.position.set(left, h - 6);
+      return;
+    }
     this.speed.position.set(w - 24, h - 18);
     this.car.position.set(w - 60, h - 156);
     this.street.position.set(w / 2, 18);
     this.credit.position.set(16, h - 12);
-    this.map?.position.set(RADIUS + 18, h - RADIUS - 44);
-    this.menu.layout(w, h);
+    map?.position.set(RADIUS + 18, h - RADIUS - 44);
   }
 
   update(s: FrameState): void {
+    if (s.touch !== this.touch) { this.touch = s.touch; this.layout(this.w, this.h); }
     const speed = `${Math.round(s.speedKmh)} км/год`, street = s.street ?? '';
     if (this.speed.text !== speed) this.speed.text = speed;
     if (this.street.text !== street) this.street.text = street;
     this.car.update(s.damage);
-    this.menu.update(s.menu);
+    this.menu.update(s.menu, s.touch);
     this.map?.update(s.car);
     for (const c of [this.speed, this.car, this.street, this.map]) if (c) c.visible = s.menu === null;
     this.debug.visible = this.debugBack.visible = s.debug !== null;

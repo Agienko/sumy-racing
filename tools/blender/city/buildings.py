@@ -20,6 +20,17 @@ def pip(p, ring):
         j = i
     return r
 
+def gap(b, a, q):
+    """Де проїзд прорізає стіну a-q: відстані від a, або None. b['passage']: лінія a-b і скільки вільно ліворуч та праворуч від неї"""
+    g = b['passage']; (ax, ay), e = g['a'], g['b']; l = math.dist(g['a'], e); v = ((e[0] - ax) / l, (e[1] - ay) / l); side = lambda p: (p[0] - ax) * v[1] - (p[1] - ay) * v[0]; s0, s1 = side(a), side(q); L = math.dist(a, q)
+    if abs(s1 - s0) < .3 * L: return None   # стіна вздовж проїзду
+    t0, t1 = sorted((k - s0) / (s1 - s0) * L for k in (-g['left'], g['right'])); t0, t1 = max(0, t0), min(L, t1); m = (t0 + t1) / 2 / L
+    return (t0, t1) if t1 - t0 > .01 and -1.5 < (a[0] + (q[0] - a[0]) * m - ax) * v[0] + (a[1] + (q[1] - a[1]) * m - ay) * v[1] < l + 1.5 else None
+def jambs(b):
+    """Бічні межі проїзду: ліва (фасад, двір) і права (двір, фасад)"""
+    P = lambda a, q, t: tuple(a[k] + (q[k] - a[k]) * t / math.dist(a, q) for k in (0, 1)); v = b['passage']; cut = sorted(((P(a, q, g[0]), P(a, q, g[1])) for a, q in b['edges'][0] if (g := gap(b, a, q))), key=lambda c: math.dist(c[1], v['a'])); assert len(cut) == 2, 'проїзд має прорізати рівно дві стіни'
+    (a0, a1), (b0, b1) = cut; return [(a0, b1), (b0, a1)]
+
 class City:
     def __init__(s, data, atlas, tess, land, mode='lo', density=.9):
         """mode: 'lo' = прості моделі всього міста, 'hi' = докладні моделі одного блоку"""
@@ -29,6 +40,8 @@ class City:
         s.streets = [(st, a, c) for st in data['streets'] if st['kind'] != 'service' for a, c in zip(st['pts'], st['pts'][1:])]
         s.bb = np.array([q[1:] for q in s.boxes]); s.sb = np.array([(min(a[0], c[0]), min(a[1], c[1]), max(a[0], c[0]), max(a[1], c[1])) for _, a, c in s.streets]); s.all = s.boxes, s.streets
         s.land, s.skirts = land, []; s.levels()
+        for b in data['buildings']:
+            if 'passage' in b: b['passage']['cut'] = jambs(b)
     def focus(s, b):
         """Лише сусідні будинки й вулиці: перебирати все місто для кожного вікна надто довго"""
         xs, ys = [p[0] for p in b['pts'][0]], [p[1] for p in b['pts'][0]]; q = min(xs), min(ys), max(xs), max(ys); hit = lambda B, m: np.nonzero((B[:, 0] < q[2] + m) & (B[:, 2] > q[0] - m) & (B[:, 1] < q[3] + m) & (B[:, 3] > q[1] - m))[0]
@@ -42,6 +55,8 @@ class City:
             main = max(g, key=lambda b: (b['base'] < .1, b['area'])); pts = [(a[0] + (q[0] - a[0]) * t / 8, a[1] + (q[1] - a[1]) * t / 8) for b in g if b['base'] < .1 or b is main for a, q in s.edges(b)[0] for t in range(8)]; z = s.land.at(*zip(*pts))
             e, k = s.edges(main); (ax, ay), (bx, by) = e[k]; L = math.dist(*e[k]); door = float(s.land.at((ax + bx) / 2 + (by - ay) / L, (ay + by) / 2 - (bx - ax) / L)); up = .5 if any(b['use'] == 'shop' for b in g) else 1.0
             for b in g: b['zb'] = round(max(door, float(z.max()) - up), 3); b['gmin'] = float(z.min())
+            for b in g:
+                if 'passage' in b: p = b['passage']; p['top'] = max(float(s.land.at(*p[k])) for k in 'ab') + p['height'] - b['zb']
     def edges(s, b):
         """Стіни без зайвих точок і номер головної: довга й близько до вулиці"""
         if 'edges' in b: return b['edges']
@@ -113,7 +128,7 @@ class City:
         if drop > .35: quad(lo, 0, -drop, L, 0, tuple(v * .55 for v in lin('#a39a8c'))); s.skirts.append((a, q, b['zb'] - drop, b['zb'] + .01))
         lv = max(1, round(b['levels'])); plinth = .55 if z0 < .1 else .1; top = .45; fh = (H - plinth - top) / lv; mid = P(L / 2, 0, 0); front = s.street_dist(mid) < 22
         style = b['style']; cls = style in ('classic', 'sober'); shop0 = z0 < .1 and b['use'] == 'shop' and front and style != 'kiosk' and fh > 2.6
-        openings = []; k = int((L - .7) // st['bay']) if L > 1.9 else 0; m = (L - k * st['bay']) / 2
+        openings = []; blank = 'blank' in b and abs((b['blank'][0] - a[0]) * n[0] + (b['blank'][1] - a[1]) * n[1]) < .5 and 0 < (b['blank'][0] - a[0]) * u[0] + (b['blank'][1] - a[1]) * u[1] < L; k = int((L - .7) // st['bay']) if L > 1.9 and not blank else 0; m = (L - k * st['bay']) / 2
         for f in range(lv):
             zf = z0 + plinth + f * fh; shop = shop0 and f == 0
             for j in range(k):

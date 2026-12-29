@@ -9,11 +9,10 @@
     "bollards": [["44722922", 14, 15], ["44722925", 10, 14]],
     "styles": {
       "_": "Стиль фасаду за припущенням. photo = звірено з фото з input/photos",
-      "402101765": {"style": "redbands", "roof": "mansard", "color": "#ece8de", "source": "photo", "note": "altanka-01, -02, -04: стоїть за Альтанкою навпроти сходів; білий фасад, червоні смуги, червоний мансардний дах"},
+      "402101765": {"style": "redbands", "roof": "flat", "color": "#ece8de", "source": "photo", "note": "податкова: altanka-01, -02, -04 і Street View 2015; модель tax у sights.py"},
       "111391542": {"style": "classic", "color": "#e9e3d2"},
-      "167989715": {"style": "classic", "color": "#d9b98c"},
       "402101766": {"style": "office"},
-      "168115788": {"style": "classic", "color": "#dcc9a0"},
+      "168115788": {"style": "classic", "color": "#dcc9a0", "blank": [-12, 65.2], "note": "blank: точка на глухому торці біля проїзду, Street View 2015"},
       "494920262": {"style": "office", "color": "#d9d4c8"},
       "167299232": {"style": "soviet", "color": "#d5cdbd"},
       "645068847": {"style": "kiosk", "color": "#5d7a52"},
@@ -34,10 +33,22 @@
       "244725992": {"style": "classic", "color": "#d9e2dc", "source": "street"},
       "427503730": {"style": "classic", "color": "#e5dcc6", "source": "street"},
       "402105800": {"style": "classic", "color": "#e2ddd0", "source": "street"},
-      "168115789": {"style": "classic", "color": "#dcd8cc", "source": "street"}
+      "168115789": {"style": "classic", "color": "#dcd8cc", "source": "street"},
+      "167989715": {"style": "classic", "roof": "hipped", "levels": 3, "source": "photo", "note": "краєзнавчий музей: ротонда з балконом і куполом, бірюзовий низ, світлий верх"},
+      "402591839": {"style": "classic", "roof": "flat", "levels": 3, "source": "photo", "note": "критий ринок «Ромашка»: коло 110 м, пелюстки-склепіння"},
+      "703202355": {"style": "office", "roof": "flat", "levels": 4, "source": "photo", "note": "універмаг: скляні вежі й панелі, позаду висока частина"},
+      "1110404987": {"style": "kiosk", "color": "#6e625a", "source": "photo", "note": "темні цегляні крамнички ринку"},
+      "1110404988": {"style": "kiosk", "color": "#6e625a", "source": "photo"},
+      "1110404989": {"style": "kiosk", "color": "#6e625a", "source": "photo"},
+      "1110404990": {"style": "kiosk", "color": "#6e625a", "source": "photo"}
     },
     "tile": 320,
-    "landmarks": {"636849256": "spaso", "207160392": "troitsky", "236836630": "voskr", "636982628": "bell"},
+    "landmarks": {"636849256": "spaso", "207160392": "troitsky", "236836630": "voskr", "636982628": "bell", "167989715": "museum", "402591839": "market", "703202355": "kyiv", "402101765": "tax"},
+    "passages": {"_": "Проїзди крізь будинки. way = лінія building_passage з OSM; left, right = скільки метрів вільно обабіч неї; height = висота прорізу від землі, за фото", "402101765": {"way": "650608976", "left": 6, "right": 2.5, "height": 5.6}},
+    "whole": ["402591839", "703202355"],
+    "monuments": {"84672463": {"kind": "sadko", "height": 2.4}, "402591837": {"kind": "sugar", "height": 2.6, "grow": 0.2, "clear": 3.4}},
+    "rails": {"461687553": "iron"},
+    "parapets": [{"_": "набережна Псла з боку Альтанки", "from": [606, 212], "to": [222, -345], "via": [252, 8], "inland": 0.8}],
     "water": {"_": "Рівень води, м від Альтанки. Псел: за висотами Copernicus у межах контуру річки; Сумка: на 0.4 м нижче найнижчої землі біля неї", "psel": -16.2, "sumka": -10.9}
   }
 }

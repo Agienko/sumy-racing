@@ -58,3 +58,8 @@
 | soborna-05.jpg | Любов Суверньова | CC BY-SA 4.0 | [Міська ратуша.jpg](https://commons.wikimedia.org/wiki/File:%D0%9C%D1%96%D1%81%D1%8C%D0%BA%D0%B0_%D1%80%D0%B0%D1%82%D1%83%D1%88%D0%B0.jpg) |
 | soborna-06.jpg | Haidamac | CC BY-SA 4.0 | [59-101-0171 Sumy Soborna SAM 9510.jpg](https://commons.wikimedia.org/wiki/File:59-101-0171_Sumy_Soborna_SAM_9510.jpg) |
 | soborna-07.jpg | Tanya210104 | CC BY-SA 4.0 | [Житловий будинок (мур.),вул. Соборна, 32.jpg](https://commons.wikimedia.org/wiki/File:%D0%96%D0%B8%D1%82%D0%BB%D0%BE%D0%B2%D0%B8%D0%B9_%D0%B1%D1%83%D0%B4%D0%B8%D0%BD%D0%BE%D0%BA_%28%D0%BC%D1%83%D1%80.%29,%D0%B2%D1%83%D0%BB._%D0%A1%D0%BE%D0%B1%D0%BE%D1%80%D0%BD%D0%B0,_32.jpg) |
+
+## Фото, з якими звірялись моделі без завантаження
+
+Переглянуто в браузері, у проєкті цих знімків немає: краєзнавчий музей, фонтан «Садко», «Сахарок», огорожа Харківського мосту, Центральний ринок, універмаг «Київ», податкова на Покровській площі (Google Street View, 2015).
+Сайти: commons.wikimedia.org, uk.wikipedia.org, cukr.city, suspilne.media, city.sumy.ua, news.telegraf.com.ua, sumy-media.sm.ua, discover.ua, google.com/maps.

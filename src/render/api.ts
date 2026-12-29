@@ -10,7 +10,7 @@ export interface TrafficFrame { id: number; model: number; paint: number; pose: 
 /** Перехожий: ноги в (x, y, z), обличчям туди, куди дивиться yaw (0 = +z). Усі частки 0..1 */
 export interface PersonFrame { id: number; figure: number; seed: number; x: number; y: number; z: number; yaw: number; /** Фаза кроку, рад */ phase: number; stride: number; leap: number; crouch: number }
 
-export interface MenuFrame { title: string; subtitle: string | null; items: { label: string; /** Значення, яке гортають стрілками */ value: string | null }[]; selected: number; /** Чи показати список клавіш */ keys: boolean }
+export interface MenuFrame { title: string; subtitle: string | null; items: { label: string; /** Значення, яке гортають стрілками */ value: string | null }[]; selected: number; /** Чи показати підказки з керування */ keys: boolean }
 
 export interface FrameState {
   dt: number;
@@ -32,6 +32,8 @@ export interface FrameState {
   street: string | null;
   /** Меню поверх гри; null = їдемо */
   menu: MenuFrame | null;
+  /** Грають пальцями: низ екрана зайнятий кнопками, підказки інші */
+  touch: boolean;
   /** Рядки для F3; null = сховано */
   debug: string[] | null;
 }

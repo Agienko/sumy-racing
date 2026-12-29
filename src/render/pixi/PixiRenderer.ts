@@ -5,6 +5,7 @@ import { Application, Assets, BufferImageSource, DOMAdapter, RendererType, Rende
 import { QUALITY } from '../../config/quality.ts';
 import { STREAM } from '../../config/stream.ts';
 import { fetchPacked } from '../../core/packed.ts';
+import { progress } from '../../core/progress.ts';
 import { Terrain } from '../../core/terrain.ts';
 import type { Level, MiniMapData, Vec3 } from '../../core/types.ts';
 import type { FrameState, GameRenderer, QualitySettings, RenderStats } from '../api.ts';
@@ -124,7 +125,11 @@ export class PixiRenderer implements GameRenderer {
   }
 
   private readonly tile: (name: string) => Promise<Texture> = (name) => this.texture(name, { addressMode: 'repeat', autoGenerateMipmaps: true, maxAnisotropy: 8 });
-  private texture(name: string, data: object): Promise<Texture> { return Assets.load({ src: `${BASE}${name}.webp`, data } as never) as unknown as Promise<Texture>; }
+  private async texture(name: string, data: object): Promise<Texture> {
+    const t = (await Assets.load({ src: `${BASE}${name}.webp`, data } as never)) as unknown as Texture;
+    progress.file(`${name}.webp`);
+    return t;
+  }
   private readonly srgb = (name: string) => this.texture(name, { format: 'rgba8unorm-srgb', autoGenerateMipmaps: true });
 
   /** Матеріали нерухомого міста із запеченим світлом. Земля й будинки блоку беруть світло з однієї картинки. */
@@ -347,7 +352,9 @@ export class PixiRenderer implements GameRenderer {
   render(s: FrameState): void {
     const cam = this.view.camera, { eye, target } = s.camera;
     cam.position.set(eye.x, eye.y, eye.z);
-    cam.fov = s.camera.fov;
+    // телефон вертикально: ширший огляд, інакше машина затуляє дорогу
+    const tall = Math.max(1, this.app.screen.height / this.app.screen.width);
+    cam.fov = (Math.atan(Math.tan((s.camera.fov * Math.PI) / 360) * Math.min(1.6, Math.sqrt(tall))) * 360) / Math.PI;
     cam.near = s.cabin ? 0.12 : 0.4;   // що далі ближня межа, то точніша глибина вдалині: менше мерехтіння
     cam.lookAt(target);
     this.poseMirror(eye, target);

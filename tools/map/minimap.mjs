@@ -8,8 +8,8 @@ const cfg = json('tools/map/areas.json')[area], D = json(`data/${area}.json`), {
 const flat = (pts) => pts.map(([x, y]) => [r1(x), r1(-y)]);
 const out = {
   walks: [...ways.values()].filter((w) => w.tags.highway === 'pedestrian' && w.tags.area !== 'yes' && !w.closed && w.pts.some(([x, y]) => x > x0 && x < x1 && y > y0 && y < y1)).map((w) => ({ name: w.tags.name ?? null, pts: flat(w.pts) })),
-  houses: D.buildings.filter((b) => b.base < 2.2).map((b) => flat(b.pts[0]).flat()),
-  water: D.water.flatMap((w) => (w.rings.length ? [flat(w.rings[0]).flat()] : [])),
+  houses: D.buildings.filter((b) => b.base < 2.2 && b.landmark !== 'sadko').map((b) => flat(b.pts[0]).flat()),
+  water: [...D.water.flatMap((w) => (w.rings.length ? [w.rings[0]] : [])), ...D.buildings.filter((b) => b.landmark === 'sadko').map((b) => b.pts[0])].map((r) => flat(r).flat()),
 };
 const text = JSON.stringify(out);
 writeFileSync(new URL('build/city/minimap.json', root), text);
