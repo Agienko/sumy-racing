@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="uk">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Суми: вільна їзда</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='7' fill='%23e08a4a'/%3E%3C/svg%3E" />
+    <style>
+      html, body { margin: 0; height: 100%; overflow: hidden; background: #2b2a33; }
+      canvas { display: block; }
+      #status { position: fixed; inset: 0; display: grid; place-items: center; padding: 24px; color: #f3e6d6; font: 16px system-ui, sans-serif; text-align: center; }
+      #status:empty { display: none; }
+    </style>
+  </head>
+  <body>
+    <div id="status">Завантаження…</div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

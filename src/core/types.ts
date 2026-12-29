@@ -1,0 +1,45 @@
+export interface Vec3 { x: number; y: number; z: number }
+export interface Quat { x: number; y: number; z: number; w: number }
+export interface Pose { p: Vec3; q: Quat }
+
+export interface LevelBox { k: 'building' | 'curb'; c: [number, number, number]; h: [number, number, number]; id?: number }
+
+/** Опис тестового полігону, який створює tools/blender/stage0.py */
+export interface Level {
+  boxes: LevelBox[];
+  /** x, y, z, масштаб, поворот */
+  trees: [number, number, number, number, number][];
+  lamps: [number, number, number][];
+  road: { halfWidth: number; y0: number; y1: number };
+  lightScale: number;
+  toSun: [number, number, number];
+}
+
+export const clamp = (v: number, a: number, b: number): number => Math.min(b, Math.max(a, v));
+export const lerp = (a: number, b: number, t: number): number => a + (b - a) * t;
+export const approach = (v: number, target: number, step: number): number => (v < target ? Math.min(target, v + step) : Math.max(target, v - step));
+
+export function rotate(q: Quat, v: Vec3): Vec3 {
+  const tx = 2 * (q.y * v.z - q.z * v.y), ty = 2 * (q.z * v.x - q.x * v.z), tz = 2 * (q.x * v.y - q.y * v.x);
+  return { x: v.x + q.w * tx + q.y * tz - q.z * ty, y: v.y + q.w * ty + q.z * tx - q.x * tz, z: v.z + q.w * tz + q.x * ty - q.y * tx };
+}
+
+export function mul(a: Quat, b: Quat): Quat {
+  return {
+    x: a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y, y: a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x,
+    z: a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w, w: a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z,
+  };
+}
+
+export const axisAngle = (x: number, y: number, z: number, a: number): Quat => {
+  const s = Math.sin(a / 2);
+  return { x: x * s, y: y * s, z: z * s, w: Math.cos(a / 2) };
+};
+
+/** Плавний перехід між двома кроками фізики */
+export function mixPose(a: Pose, b: Pose, t: number): Pose {
+  const s = a.q.x * b.q.x + a.q.y * b.q.y + a.q.z * b.q.z + a.q.w * b.q.w < 0 ? -1 : 1;
+  const x = lerp(a.q.x, b.q.x * s, t), y = lerp(a.q.y, b.q.y * s, t), z = lerp(a.q.z, b.q.z * s, t), w = lerp(a.q.w, b.q.w * s, t);
+  const l = 1 / Math.hypot(x, y, z, w);
+  return { p: { x: lerp(a.p.x, b.p.x, t), y: lerp(a.p.y, b.p.y, t), z: lerp(a.p.z, b.p.z, t) }, q: { x: x * l, y: y * l, z: z * l, w: w * l } };
+}
