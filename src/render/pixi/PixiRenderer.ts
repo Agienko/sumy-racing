@@ -2,6 +2,7 @@ import { BackgroundPass, Camera3D, Container3D, DirectionalLight, Material3D, Ma
 import type { BaseMaterial3D, Geometry3D, PassContext, RenderGraph, Scene3DSource } from '@pixi/3d';
 import { BloomEffect, RenderGraphDebugger } from '@pixi/3d/extras';
 import { Application, Assets, BufferImageSource, RendererType, RenderTexture, Texture } from 'pixi.js';
+import { Terrain } from '../../core/terrain.ts';
 import type { Level, Vec3 } from '../../core/types.ts';
 import type { FrameState, GameRenderer, QualitySettings, RenderStats } from '../api.ts';
 import { bakedBit, probeBit, wetBit } from './bits.ts';
@@ -54,11 +55,13 @@ export class PixiRenderer implements GameRenderer {
   private readonly lods: Lod[] = [];
   private car!: CarView;
   private particles!: Particles;
+  private land!: Terrain;
   private last: Vec3 | null = null;
-  private readonly mirrorPlane = new Plane().setFromNormalAndCoplanarPoint({ x: 0, y: 1, z: 0 }, { x: 0, y: 0.005, z: 0 });
+  private readonly mirrorPlane = new Plane();
   private readonly clip = new Plane();
   private readonly world = new Matrix4();
   private readonly inv = new Matrix4();
+  private readonly turn = new Matrix4();
   private readonly hud: Hud;
 
   static async create(backend: 'webgpu' | 'webgl' | null): Promise<PixiRenderer> {
@@ -111,6 +114,7 @@ export class PixiRenderer implements GameRenderer {
     ]);
     const v = this.view;
     this.hud.attribution = level.attribution;
+    const land = (this.land = new Terrain(level.terrain));
     v.environment = v.background = createSky(level.toSun, 512);
     const [sx, sy, sz] = level.toSun;
     this.sun.position.set(sx * 100, sy * 100, sz * 100);
@@ -125,7 +129,7 @@ export class PixiRenderer implements GameRenderer {
         metallic: 0, roughness: 0.85, vertexColors: true, ...o, extraBits: wet ? [bakedBit, wetBit] : [bakedBit],
         textures: { bakedLight: { texture: map === 'G' ? lightG : lightB, uvSet: 1 }, bakedSun: { texture: map === 'G' ? sunG : sunB, uvSet: 1 }, ...(wet ? { puddles, mirror: this.feed } : {}) },
       } as Mat);
-      Object.assign(m.data, { bakedScale: level.lightScale * (look.bright ?? 1), sky: look.sky ?? 0, carSpot: [0, 9999, 0, 1], ...(wet ? { ...wet, mirrorOn: 1 } : {}) });
+      Object.assign(m.data, { bakedScale: level.lightScale * (look.bright ?? 1), sky: look.sky ?? 0, carSpot: [0, 9999, 0, 1], carGround: 0, ...(wet ? { ...wet, mirrorOn: 1, mirrorPlane: [0, 1, 0, 0] } : {}) });
       this.statics.push(m);
       if (wet) this.wet.push(m);
       return m;
@@ -144,8 +148,7 @@ export class PixiRenderer implements GameRenderer {
       glass: baked('B', { baseColorTexture: windows, metallicRoughnessTexture: windowsR, roughness: 1, metallic: 1, ior: 2.1, emissive: { texture: windowsE, color: 0xffffff, strength: 2.1 } }, undefined, { sky: 1.3 }),
       lace: baked('B', { baseColorTexture: lace, alphaMode: 'mask', alphaCutoff: 0.45, roughness: 0.7 }),
     };
-    const land = new Model3D({ source: ground, materials, castShadow: false, parent: v.root });
-    void land;
+    new Model3D({ source: ground, materials, castShadow: false, parent: v.root });
     const town = new Model3D({ source: city, materials, castShadow: false, parent: v.root });
     const cells = new Map<string, { near: Mesh3D[]; far: Mesh3D[] }>();
     for (const m of meshes(town)) {
@@ -171,9 +174,13 @@ export class PixiRenderer implements GameRenderer {
     // ---- рухоме й дрібне: світло з проби
     const probe = new Texture({ source: new BufferImageSource({ resource: new Uint8Array(probeBytes), width: level.probe.w, height: level.probe.h, format: 'rgba8unorm', alphaMode: 'no-premultiply-alpha' }) });
     const [vx0, vz0, vx1, vz1] = level.view;
+    // висота землі для шейдера: світло ліхтарів слабшає з висотою над землею, а не над рівнем Альтанки. 8 біт на перепад до 25 м = 10 см
+    const hw = 206, hh = 168, low = Math.min(...level.terrain.y), span = Math.max(...level.terrain.y) - low, px = new Uint8Array(hw * hh * 4);
+    for (let j = 0; j < hh; j++) for (let i = 0; i < hw; i++) px[(j * hw + i) * 4] = Math.round(((land.height(vx0 + ((i + 0.5) / hw) * (vx1 - vx0), vz0 + ((j + 0.5) / hh) * (vz1 - vz0)) - low) / span) * 255);
+    const relief = new Texture({ source: new BufferImageSource({ resource: px, width: hw, height: hh, format: 'rgba8unorm', alphaMode: 'no-premultiply-alpha' }) });
     const lit = (o: Mat, p: { probeSun?: number; sunVis?: number; leaf?: number } = {}) => {
-      const m = new Material3D({ ...o, extraBits: [probeBit], textures: { probe } } as Mat);
-      Object.assign(m.data, { probeBox: [vx0, vz0, 1 / (vx1 - vx0), 1 / (vz1 - vz0)], toSun: [sx, sy, sz, 0], probeScale: level.probe.scale * 1.6, probeSun: 1, sunVis: 1, leaf: 0, ...p });
+      const m = new Material3D({ ...o, extraBits: [probeBit], textures: { probe, relief } } as Mat);
+      Object.assign(m.data, { probeBox: [vx0, vz0, 1 / (vx1 - vx0), 1 / (vz1 - vz0)], toSun: [sx, sy, sz, 0], reliefBox: [low, span, 0, 0], probeScale: level.probe.scale * 1.6, probeSun: 1, sunVis: 1, leaf: 0, ...p });
       return m;
     };
     const leafMat = (sunVis: number) => lit({ baseColorTexture: foliage, vertexColors: true, alphaMode: 'mask', alphaCutoff: 0.4, roughness: 1, specular: { factor: 0 } }, { probeSun: 0, sunVis, leaf: 1.3 });
@@ -189,7 +196,7 @@ export class PixiRenderer implements GameRenderer {
       return [...meshes(node)].map((m) => ({ g: m.geometry as Geometry3D, m: m.material.label ?? '' }));
     };
     const place = (p: { g: Geometry3D; m: string }, mat: BaseMaterial3D, x: number, z: number, turn: number, s = 1) => {
-      const mesh = new Mesh3D({ geometry: p.g, material: mat, castShadow: false, position: { x, y: level.high, z }, scale: { x: s, y: s, z: s }, rotation: { x: 0, y: turn, z: 0 }, parent: v.root });
+      const mesh = new Mesh3D({ geometry: p.g, material: mat, castShadow: false, position: { x, y: land.height(x, z) + level.high, z }, scale: { x: s, y: s, z: s }, rotation: { x: 0, y: turn, z: 0 }, parent: v.root });
       return mesh;
     };
     const put = (name: string, x: number, z: number, turn: number, reflect = true) => {
@@ -204,7 +211,7 @@ export class PixiRenderer implements GameRenderer {
     for (const [x, z, a, w] of level.barriers) for (let i = -w / 2 + 1.2; i < w / 2; i += 2.6) put('barrier', x + Math.sin(a) * i, z + Math.cos(a) * i, a);
     const kinds = ['broad0', 'broad1', 'spruce'].map((k) => [0, 1, 2].map((l) => part(`${k}_${l}`)));
     for (const [x, z, s, turn, kind] of level.trees) {
-      const sunny = seesSun({ x, y: 7 * s, z }) ? leafSun : leafShade;
+      const sunny = seesSun({ x, y: land.height(x, z) + 7 * s, z }) ? leafSun : leafShade;
       const parts = kinds[kind][0].map((p) => ({ mesh: place(p, p.m === 'leaf' ? sunny : small.bark, x, z, turn, s), name: p.m }));
       this.lods.push(new Lod((e) => Math.hypot(x - e.x, z - e.z), TREE_LOD, (l) => {
         for (const p of parts) { p.mesh.geometry = kinds[kind][l].find((q) => q.m === p.name)!.g; if (p.name === 'leaf') l < 2 ? p.mesh.enablePass(REFLECT) : p.mesh.disablePass(REFLECT); else p.mesh.visible = l < 2; }
@@ -212,7 +219,7 @@ export class PixiRenderer implements GameRenderer {
     }
 
     this.car = new CarView(car, lit, v.root, REFLECT);
-    this.particles = new Particles(v.root);
+    this.particles = new Particles(v.root, (x, z) => land.height(x, z));
     this.applyPasses();
   }
 
@@ -241,21 +248,35 @@ export class PixiRenderer implements GameRenderer {
     this.car.update(s);
     this.particles.update(s.dt, eye, s.damage, s.car, { x: (p.x - was.x) * k, y: 0, z: (p.z - was.z) * k });
     const yaw = Math.atan2(2 * (q.x * q.z + q.w * q.y), 1 - 2 * (q.x ** 2 + q.y ** 2)), spot = [s.car.p.x, s.car.p.z, Math.sin(yaw), Math.cos(yaw)];
-    for (const m of this.statics) m.data.carSpot = spot;
+    const under = this.land.height(p.x, p.z);
+    for (const m of this.statics) { m.data.carSpot = spot; m.data.carGround = under; }
     for (const l of this.lods) l.update(eye, this.quality.lod);
     this.hud.update(s);
     this.app.render();
   }
 
-  /** Друга камера стоїть під дорогою, як відбиття в дзеркалі */
+  /**
+   * Друга камера = відбиття першої в площині дороги. Дорога не плоска, тож беремо площину, дотичну до схилу там, куди дивимось;
+   * решту похибки прибирає wetBit, який знає і цю площину, і справжній нахил землі.
+   */
   private poseMirror(eye: Vec3, target: Vec3): void {
     if (!this.quality.reflections) return;
-    const cam = this.view.camera, m = this.mirror, { x, y, width, height } = cam.viewport;
-    m.position.set(eye.x, -eye.y, eye.z);
+    const cam = this.view.camera, m = this.mirror, { x, y, width, height } = cam.viewport, land = this.land;
+    const dx = target.x - eye.x, dz = target.z - eye.z, l = Math.hypot(dx, dz) || 1, fx = dx / l, fz = dz / l, h = (a: number, s = 0) => land.height(eye.x + fx * a - fz * s, eye.z + fz * a + fx * s);
+    const gf = (h(26) - h(4)) / 22, gs = (h(12, 6) - h(12, -6)) / 12, gx = fx * gf - fz * gs, gz = fz * gf + fx * gs, k = 1 / Math.hypot(gx, 1, gz), n = { x: -gx * k, y: k, z: -gz * k };
+    const mid = (h(4) + h(12) + h(26)) / 3 + 0.005 - (gf * 42) / 3, off = -(n.x * eye.x + n.y * mid + n.z * eye.z);
+    const dir = (v: Vec3): Vec3 => { const d = 2 * (v.x * n.x + v.y * n.y + v.z * n.z); return { x: v.x - d * n.x, y: v.y - d * n.y, z: v.z - d * n.z }; };
+    const at = (p: Vec3): Vec3 => { const d = 2 * (p.x * n.x + p.y * n.y + p.z * n.z + off); return { x: p.x - d * n.x, y: p.y - d * n.y, z: p.z - d * n.z }; };
+    // «верх» дзеркальної камери = мінус відбитий верх справжньої: картинка перевернута по вертикалі, але не віддзеркалена
+    const from = at(eye), up = dir({ x: 0, y: 1, z: 0 });
+    m.position.set(from.x, from.y, from.z);
     m.fov = cam.fov;
     m.viewport.set(x, 1 - y - height, width, height);
-    m.lookAt({ x: target.x, y: -target.y, z: target.z });
+    m.quaternion.setFromRotationMatrix(this.turn.lookAt(from, at(target), { x: -up.x, y: -up.y, z: -up.z }));
+    // землі в дзеркалі немає, тож зріз можна опустити: інакше на увігнутому схилі зникав би низ будинків
+    this.mirrorPlane.setFromNormalAndCoplanarPoint(n, { x: eye.x, y: mid - 3, z: eye.z });
     this.mirrorPlane.applyMatrix4(this.inv.getInverse(m.getGlobalTransform(this.world)), this.clip);
+    for (const w of this.wet) w.data.mirrorPlane = [n.x, n.y, n.z, off];
   }
 
   stats(): RenderStats {

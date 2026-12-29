@@ -1,4 +1,4 @@
-import { mixPose, axisAngle, rotate } from '../core/types.ts';
+import { mixPose, rotate } from '../core/types.ts';
 import type { Level, Pose } from '../core/types.ts';
 import { PhysicsWorld, STEP } from '../physics/PhysicsWorld.ts';
 import { Debris } from '../physics/Debris.ts';
@@ -34,7 +34,7 @@ export class Game {
   constructor(level: Level, physics: PhysicsWorld, renderer: GameRenderer) {
     this.physics = physics; this.renderer = renderer; this.roads = new Roads(level);
     const s = this.roads.lane(START.x, START.z, START.dx, START.dz) ?? { x: 0, z: 0, yaw: 0 };
-    this.vehicle = new Vehicle(physics, { p: { x: s.x, y: 0.7, z: s.z }, q: axisAngle(0, 1, 0, s.yaw) });
+    this.vehicle = new Vehicle(physics, Vehicle.stand(physics, s.x, s.z, s.yaw));
     this.debris = new Debris(physics);
     this.damage = new Damage(this.debris);
     this.prev = this.next = this.vehicle.pose();
@@ -74,7 +74,7 @@ export class Game {
     }
     const car = mixPose(this.prev, this.next, this.acc / STEP);
     this.renderer.render({
-      dt: this.paused ? 0 : dt, camera: this.camera.update(car, v.body.linvel(), this.paused ? 0 : dt, (a, b) => this.physics.clearTo(a, b)), cabin: this.camera.cabin, car, wheels: [0, 1, 2, 3].map((i) => v.wheel(i)), steer: v.steer,
+      dt: this.paused ? 0 : dt, camera: this.camera.update(car, v.body.linvel(), this.paused ? 0 : dt, (a, b) => this.physics.clearTo(a, b), (x, z) => this.physics.terrain.height(x, z)), cabin: this.camera.cabin, car, wheels: [0, 1, 2, 3].map((i) => v.wheel(i)), steer: v.steer,
       braking: drive.handbrake || (drive.throttle < 0 && v.speed > 0.5), speedKmh: Math.abs(v.speed) * 3.6, damage: this.damage.frame(this.acc / STEP), street: this.street, paused: this.paused, debug: this.debug ? this.lines : null,
     });
     this.cpu.push(performance.now() - start);

@@ -81,6 +81,11 @@ export class Vehicle {
     }
     const drag = -V.drag * Math.hypot(v.x, v.y, v.z) * STEP;
     this.body.applyImpulse({ x: v.x * drag, y: 0, z: v.z * drag }, true);
+    // стоянка: тертя спокою. Контролер рахує лише ковзання, тому на схилі машина без цього повільно сповзає
+    if (input.throttle === 0 && Math.hypot(v.x, v.y, v.z) < V.parkSpeed && this.contacts() === 4) {
+      const n = rotate(q, { x: 0, y: 1, z: 0 }), g = 9.81 * STEP, along = v.x * n.x + v.y * n.y + v.z * n.z;
+      this.body.applyImpulse({ x: V.mass * (-g * n.y * n.x - (v.x - n.x * along) * 0.3), y: V.mass * (g * (1 - n.y * n.y) - (v.y - n.y * along) * 0.3), z: V.mass * (-g * n.y * n.z - (v.z - n.z * along) * 0.3) }, true);
+    }
     c.updateVehicle(STEP, RAPIER.QueryFilterFlags.EXCLUDE_DYNAMIC);
   }
 
@@ -97,34 +102,51 @@ export class Vehicle {
   touches(): Contact[] {
     const out: Contact[] = [], w = this.physics.world, com = this.body.worldCom(), lin = this.body.linvel(), ang = this.body.angvel();
     const at = (v: Vec3, a: Vec3, p: Vec3): Vec3 => { const x = p.x - com.x, y = p.y - com.y, z = p.z - com.z; return { x: v.x + a.y * z - a.z * y, y: v.y + a.z * x - a.x * z, z: v.z + a.x * y - a.y * x }; };
+    const add = (surface: Contact['surface'], pts: Vec3[], r: Vec3, limit: number) => {
+      const p = { x: 0, y: 0, z: 0 }, count = pts.length;
+      for (const q of pts) { p.x += q.x / count; p.y += q.y / count; p.z += q.z / count; }
+      const side = r.x * (com.x - p.x) + r.y * (com.y - p.y) + r.z * (com.z - p.z) < 0 ? -1 : 1, n = { x: r.x * side, y: r.y * side, z: r.z * side };
+      const a = at(this.lin, this.ang, p), b = at(lin, ang, p), dot = (b.x - a.x) * n.x + (b.y - a.y) * n.y + (b.z - a.z) * n.z, along = a.x * n.x + a.y * n.y + a.z * n.z;
+      // імпульс може лишитися з минулого кроку, тому беремо менше з двох: імпульс і справжню зміну швидкості
+      const dv = Math.max(0, Math.min(limit, dot));
+      const h = Math.hypot(n.x, n.z) || 1, tx = -n.z / h, tz = n.x / h; let lo = 0, hi = 0, dn = 0, up = 0;
+      for (const q of pts) { const u = (q.x - p.x) * tx + (q.z - p.z) * tz, v = q.y - p.y; lo = Math.min(lo, u); hi = Math.max(hi, u); dn = Math.min(dn, v); up = Math.max(up, v); }
+      out.push({ surface, p, n, dv, halfW: (hi - lo) / 2, halfH: (up - dn) / 2, slide: { x: a.x - n.x * along, y: a.y - n.y * along, z: a.z - n.z * along } });
+    };
     for (let i = 0; i < this.body.numColliders(); i++) {
       const own = this.body.collider(i);
-      w.contactPairsWith(own, (other) => w.contactPair(own, other, (m) => {
-        const count = m.numSolverContacts();
-        if (!count) return;
-        let impulse = 0;
-        for (let k = 0; k < m.numContacts(); k++) impulse += m.contactImpulse(k);
-        if (impulse <= 0) return;
-        const pts: Vec3[] = [], p = { x: 0, y: 0, z: 0 };
-        for (let k = 0; k < count; k++) { const q = m.solverContactPoint(k)!; pts.push({ x: q.x, y: q.y, z: q.z }); p.x += q.x / count; p.y += q.y / count; p.z += q.z / count; }
-        const r = m.normal(), side = r.x * (com.x - p.x) + r.y * (com.y - p.y) + r.z * (com.z - p.z) < 0 ? -1 : 1, n = { x: r.x * side, y: r.y * side, z: r.z * side };
-        const a = at(this.lin, this.ang, p), b = at(lin, ang, p), dot = (b.x - a.x) * n.x + (b.y - a.y) * n.y + (b.z - a.z) * n.z, along = a.x * n.x + a.y * n.y + a.z * n.z;
-        // імпульс може лишитися з минулого кроку, тому беремо менше з двох: імпульс і справжню зміну швидкості
-        const dv = Math.max(0, Math.min(impulse / V.mass * 1.6, dot));
-        const h = Math.hypot(n.x, n.z) || 1, tx = -n.z / h, tz = n.x / h; let lo = 0, hi = 0, dn = 0, up = 0;
-        for (const q of pts) { const u = (q.x - p.x) * tx + (q.z - p.z) * tz, v = q.y - p.y; lo = Math.min(lo, u); hi = Math.max(hi, u); dn = Math.min(dn, v); up = Math.max(up, v); }
-        out.push({ surface: this.physics.surface(other.handle), p, n, dv, halfW: (hi - lo) / 2, halfH: (up - dn) / 2, slide: { x: a.x - n.x * along, y: a.y - n.y * along, z: a.z - n.z * along } });
-      }));
+      w.contactPairsWith(own, (other) => {
+        const surface = this.physics.surface(other.handle), pts: Vec3[] = [], sum = { x: 0, y: 0, z: 0 };
+        w.contactPair(own, other, (m, flipped) => {
+          const count = m.numSolverContacts();
+          if (count) {
+            let impulse = 0;
+            for (let k = 0; k < m.numContacts(); k++) impulse += m.contactImpulse(k);
+            if (impulse > 0) add(surface, Array.from({ length: count }, (_, k) => { const q = m.solverContactPoint(k)!; return { x: q.x, y: q.y, z: q.z }; }), m.normal(), impulse / V.mass * 1.6);
+          } else if (surface === 'ground') {
+            // для сітки трикутників Rapier не віддає імпульсів, лише геометрію дотику. Земля стоїть у нулі без повороту, тож її місцеві точки = світові
+            for (let k = 0; k < m.numContacts(); k++) { const q = m.contactDist(k) < 0.02 ? (flipped ? m.localContactPoint1(k) : m.localContactPoint2(k)) : null; if (q) { const r = m.normal(); pts.push({ x: q.x, y: q.y, z: q.z }); sum.x += r.x; sum.y += r.y; sum.z += r.z; } }
+          }
+        });
+        const l = Math.hypot(sum.x, sum.y, sum.z);
+        if (pts.length && l > 1e-6) add(surface, pts, { x: sum.x / l, y: sum.y / l, z: sum.z / l }, Infinity);
+      });
     }
     return out;
   }
 
   contacts(): number { let n = 0; for (let i = 0; i < 4; i++) if (this.ctrl.wheelIsInContact(i)) n++; return n; }
 
-  /** Поставити машину рівно на дорогу в точці, з поворотом yaw */
+  /** Поза машини на дорозі в точці, з поворотом yaw і нахилом схилу */
+  static stand(physics: PhysicsWorld, x: number, z: number, yaw: number): Pose {
+    return { p: { x, y: physics.terrain.height(x, z) + V.rideHeight + 0.15, z }, q: mul(physics.terrain.tilt(x, z), axisAngle(0, 1, 0, yaw)) };
+  }
+
+  /** Поставити машину на дорогу */
   reset(x: number, z: number, yaw: number): void {
-    this.body.setTranslation({ x, y: V.rideHeight + 0.15, z }, true);
-    this.body.setRotation(axisAngle(0, 1, 0, yaw), true);
+    const s = Vehicle.stand(this.physics, x, z, yaw);
+    this.body.setTranslation(s.p, true);
+    this.body.setRotation(s.q, true);
     this.body.setLinvel({ x: 0, y: 0, z: 0 }, true);
     this.body.setAngvel({ x: 0, y: 0, z: 0 }, true);
     this.steer = 0;

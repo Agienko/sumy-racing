@@ -1,3 +1,5 @@
+import type { TerrainData } from './terrain.ts';
+
 export interface Vec3 { x: number; y: number; z: number }
 export interface Quat { x: number; y: number; z: number; w: number }
 export interface Pose { p: Vec3; q: Quat }
@@ -7,15 +9,17 @@ export interface Street { name: string | null; kind: string; width: number; lane
 /** Ділянка міста: tools/map/build.mjs + tools/blender/stage1.py. Метри, x на схід, z на південь. */
 export interface Level {
   attribution: string;
+  terrain: TerrainData;
   /** Межі їзди та межі видимого: x0, z0, x1, z1 */
   play: [number, number, number, number];
   view: [number, number, number, number];
   /** Розмір клітинки, якими малюємо будинки */
   cell: number;
-  /** Стіни: x0, z0, x1, z1, низ, верх */
+  /** Стіни: x0, z0, x1, z1, низ, верх. Висоти абсолютні, з рельєфом */
   walls: [number, number, number, number, number, number][];
-  /** Усе, що вище за дорогу: тротуари, газони, бордюри */
+  /** Усе, що вище за дорогу: тротуари, газони, бордюри. Висоти вже з рельєфом */
   land: { v: number[]; i: number[] };
+  /** Наскільки тротуар вищий за дорогу */
   high: number;
   /** x, z, масштаб, поворот, вид */
   trees: [number, number, number, number, number][];

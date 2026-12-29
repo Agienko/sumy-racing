@@ -3,8 +3,8 @@ import { execFile } from 'node:child_process';
 import { copyFileSync, mkdirSync, readdirSync, statSync } from 'node:fs';
 import { promisify } from 'node:util';
 import { NodeIO } from '@gltf-transform/core';
-import { ALL_EXTENSIONS } from '@gltf-transform/extensions';
-import { meshopt, weld } from '@gltf-transform/functions';
+import { ALL_EXTENSIONS, EXTMeshoptCompression } from '@gltf-transform/extensions';
+import { meshopt, quantize, reorder, weld } from '@gltf-transform/functions';
 import { MeshoptDecoder, MeshoptEncoder } from 'meshoptimizer';
 
 const from = 'build/city', to = 'public/city', run = promisify(execFile), only = process.argv[2];
@@ -18,7 +18,10 @@ await Promise.all(readdirSync(from).filter((f) => !only || f.includes(only)).map
   } else if (f.endsWith('.glb')) {
     if (f === 'props.glb' || f === 'car.glb') { copyFileSync(`${from}/${f}`, `${to}/${f}`); return; }   // квантування ховає масштаб у вузлах, а дерева беремо як голу геометрію
     const doc = (await io.read(`${from}/${f}`)).setLogger(quiet);
-    await doc.transform(weld(), meshopt({ encoder: MeshoptEncoder, level: 'medium', quantizePosition: 16, quantizeTexcoord: 16, quantizeNormal: 8, quantizationVolume: 'scene' }));
+    if (f === 'ground.glb') {   // земля лежить шарами з різницею 8 мм, тому положення лишаємо точними
+      await doc.transform(weld(), reorder({ encoder: MeshoptEncoder, target: 'size' }), quantize({ pattern: /^(NORMAL|TEXCOORD|COLOR)/, quantizeTexcoord: 16, quantizeNormal: 10 }));
+      doc.createExtension(EXTMeshoptCompression).setRequired(true).setEncoderOptions({ method: EXTMeshoptCompression.EncoderMethod.QUANTIZE });
+    } else await doc.transform(weld(), meshopt({ encoder: MeshoptEncoder, level: 'medium', quantizePosition: 16, quantizeTexcoord: 16, quantizeNormal: 8, quantizationVolume: 'scene' }));
     await io.write(`${to}/${f}`, doc);
   } else copyFileSync(`${from}/${f}`, `${to}/${f}`);
 }));

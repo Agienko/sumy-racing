@@ -1,6 +1,6 @@
 # Суми: вільна їзда
 
-Браузерна 3D-гра. Зараз готовий етап 2: Покровська площа біля Альтанки за даними OpenStreetMap і машина, що б'ється.
+Браузерна 3D-гра. Зараз готовий етап 2 і рельєф: Покровська площа біля Альтанки за даними OpenStreetMap, справжні висоти Copernicus і машина, що б'ється.
 
 ```bash
 npm install
@@ -28,3 +28,5 @@ node tools/map/build.mjs
 "$BLENDER" -b --factory-startup -P tools/blender/stage1.py -- data/pokrovska.json build/city 4096 64
 node tools/pack.mjs
 ```
+
+Рельєф для всієї карти вже лежить у `data/terrain.json`. Щоб порахувати його заново, завантаж [файл висот Copernicus](https://copernicus-dem-30m.s3.amazonaws.com/Copernicus_DSM_COG_10_N50_00_E034_00_DEM/Copernicus_DSM_COG_10_N50_00_E034_00_DEM.tif) (30 МБ) як `input/elevation/N50_E034.tif` і запусти `node tools/map/terrain.mjs` перед `build.mjs`.

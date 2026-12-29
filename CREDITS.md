@@ -3,6 +3,10 @@
 ## Карта
 - `input/map.osm`: © учасники OpenStreetMap, [ODbL 1.0](https://www.openstreetmap.org/copyright). Завантажено через Overpass API 29.12.2026.
 
+## Рельєф
+- Copernicus DEM GLO-30, файл N50 E034, завантажено 29.12.2026 з [AWS Open Data](https://registry.opendata.aws/copernicus-dem/). У грі й у `data/terrain.json` перероблені дані: лише земля, без дахів і дерев. Обов'язковий підпис:
+  > produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved
+
 ## Бібліотеки
 - PixiJS 8.24.0 та @pixi/3d 0.2.1: MIT
 - @dimforge/rapier3d-compat 0.21.0: Apache-2.0

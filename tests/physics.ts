@@ -1,20 +1,22 @@
 /** Перевірка фізики без браузера: npm test. Два світи: рівний майданчик для машини та справжня ділянка Сум. */
 import { readFileSync } from 'node:fs';
+import RAPIER from '@dimforge/rapier3d-compat';
 import { PhysicsWorld, STEP } from '../src/physics/PhysicsWorld.ts';
 import { Vehicle } from '../src/physics/Vehicle.ts';
 import type { DriveInput } from '../src/physics/Vehicle.ts';
 import { Damage } from '../src/game/Damage.ts';
 import { Debris } from '../src/physics/Debris.ts';
 import { Roads } from '../src/game/Roads.ts';
+import { Terrain } from '../src/core/terrain.ts';
 import { axisAngle, rotate } from '../src/core/types.ts';
 import type { Level } from '../src/core/types.ts';
 
 const sumy = JSON.parse(readFileSync(new URL('../public/city/level.json', import.meta.url), 'utf8')) as Level;
-const pad: Level = { ...sumy, play: [-400, -400, 400, 400], land: { v: [], i: [] }, walls: [], trees: [], lamps: [], benches: [], signals: [], bollards: [], barriers: [], altanka: [300, 300, 0, 3.7] };
+const pad: Level = { ...sumy, play: [-400, -400, 400, 400], land: { v: [], i: [] }, terrain: { x0: -600, z0: -600, step: 600, w: 3, h: 3, y: Array(9).fill(0) }, walls: [], trees: [], lamps: [], benches: [], signals: [], bollards: [], barriers: [], altanka: [300, 300, 0, 3.7] };
 let failed = 0;
 const check = (name: string, ok: boolean, info: string) => { if (!ok) failed++; console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}: ${info}`); };
 async function setup(level: Level, x = 0, z = 0, yaw = 0) {
-  const ph = await PhysicsWorld.create(level), car = new Vehicle(ph, { p: { x, y: 0.7, z }, q: axisAngle(0, 1, 0, yaw) });
+  const ph = await PhysicsWorld.create(level), car = new Vehicle(ph, Vehicle.stand(ph, x, z, yaw));
   const run = (sec: number, i: Partial<DriveInput> | (() => Partial<DriveInput>), each?: (t: number) => boolean | void) => { for (let t = 0; t < sec; t += STEP) { car.update({ throttle: 0, steer: 0, handbrake: false, ...(typeof i === 'function' ? i() : i) }); ph.step(); if (each?.(t)) return t; } return sec; };
   const upY = () => rotate(car.pose().q, { x: 0, y: 1, z: 0 }).y;
   return { ph, car, run, upY };
@@ -38,15 +40,15 @@ async function setup(level: Level, x = 0, z = 0, yaw = 0) {
 { const { car, run } = await setup(pad); run(0.5, {}); run(3, { throttle: -1 }); check('задній хід', car.speed < -5 && car.speed > -10, `${(car.speed * 3.6).toFixed(0)} км/год`); }
 
 // ---- справжня ділянка
-const roads = new Roads(sumy);
+const roads = new Roads(sumy), hill = new Terrain(sumy.terrain);
 {
   const s = roads.lane(20, 60, 0.9, 0.45)!, { car, run, upY } = await setup(sumy, 4, 38, Math.atan2(0.5, 1)); run(1, {});
   check('стоїть на місці всередині карти', upY() > 0.98 && car.contacts() >= 3, `y=${car.pose().p.y.toFixed(2)}, смуга поруч x=${s.x.toFixed(0)} z=${s.z.toFixed(0)}`);
-  car.reset(38, 50, Math.atan2(-0.45, -0.9)); let hit = 0, y = 9; run(6, { throttle: 0.8 }, () => { hit = Math.max(hit, ...car.touches().map((c) => c.dv)); y = Math.min(y, car.pose().p.y); });
-  check('бордюр і дерева: не провалюється, не перекидається', y > 0.35 && upY() > 0.7, `найнижче y=${y.toFixed(2)} up=${upY().toFixed(2)} найбільший удар ${hit.toFixed(1)} м/с`);
+  car.reset(38, 50, Math.atan2(-0.45, -0.9)); let hit = 0, y = 9; run(6, { throttle: 0.8 }, () => { hit = Math.max(hit, ...car.touches().map((c) => c.dv)); const p = car.pose().p; y = Math.min(y, p.y - hill.height(p.x, p.z)); });
+  check('бордюр і дерева: не провалюється, не перекидається', y > 0.35 && upY() > 0.7, `найнижче над землею ${y.toFixed(2)} up=${upY().toFixed(2)} найбільший удар ${hit.toFixed(1)} м/с`);
 }
 { // у стіну будинку під прямим кутом
-  const w = sumy.walls.filter(([ax, az, bx, bz, lo]) => lo === 0 && Math.hypot(bx - ax, bz - az) > 25 && Math.hypot((ax + bx) / 2, (az + bz) / 2) < 110)[0], [ax, az, bx, bz] = w, l = Math.hypot(bx - ax, bz - az), nx = -(bz - az) / l, nz = (bx - ax) / l, mx = (ax + bx) / 2, mz = (az + bz) / 2;
+  const w = sumy.walls.filter(([ax, az, bx, bz, lo]) => lo < hill.height((ax + bx) / 2, (az + bz) / 2) && Math.hypot(bx - ax, bz - az) > 25 && Math.hypot((ax + bx) / 2, (az + bz) / 2) < 110)[0], [ax, az, bx, bz] = w, l = Math.hypot(bx - ax, bz - az), nx = -(bz - az) / l, nz = (bx - ax) / l, mx = (ax + bx) / 2, mz = (az + bz) / 2;
   const clean = { ...sumy, trees: [], lamps: [], benches: [], signals: [], bollards: [], walls: [w] };
   for (const s of [1, -1]) { const { car, run, upY } = await setup(clean, mx + nx * s * 14, mz + nz * s * 14, Math.atan2(-nx * s, -nz * s)); run(0.4, {}); run(4, { throttle: 1 }); const p = car.pose().p, d = ((p.x - mx) * nx + (p.z - mz) * nz) * s; check(`стіна будинку, бік ${s}`, d > 0.5 && upY() > 0.8, `зупинилась за ${d.toFixed(2)} м, up ${upY().toFixed(2)}`); }
 }
@@ -59,6 +61,20 @@ const roads = new Roads(sumy);
     if (hit) bad++;
   }
   void ph; check('повернення на дорогу', bad === 0, `${n} точок, поганих ${bad}`);
+}
+{ // схили: де найкрутіше, там стоїть на ручнику, рушає вгору, R кладе на схил, гальмує вниз
+  let best = { g: 0, x: 0, z: 0, yaw: 0 };
+  for (const s of sumy.streets) if (s.kind !== 'service') for (let i = 1; i < s.pts.length; i++) { const [a, b] = [s.pts[i - 1], s.pts[i]], l = Math.hypot(b[0] - a[0], b[1] - a[1]); if (l < 1) continue; for (let t = 0; t <= l; t += 4) { const x = a[0] + (b[0] - a[0]) * t / l, z = a[1] + (b[1] - a[1]) * t / l, dx = (b[0] - a[0]) / l, dz = (b[1] - a[1]) / l, g = (hill.height(x + dx * 8, z + dz * 8) - hill.height(x - dx * 8, z - dz * 8)) / 16; if (Math.min(x - sumy.play[0], sumy.play[2] - x, z - sumy.play[1], sumy.play[3] - z) > 25 && Math.abs(g) > best.g) best = { g: Math.abs(g), x, z, yaw: Math.atan2(dx * Math.sign(g), dz * Math.sign(g)) }; } }
+  const at = `${(best.g * 100).toFixed(1)}% x=${best.x.toFixed(0)} z=${best.z.toFixed(0)}`, clean = { ...sumy, trees: [], lamps: [], signals: [], bollards: [], benches: [], walls: [] }, move = (a: { x: number; z: number }, b: { x: number; z: number }) => Math.hypot(a.x - b.x, a.z - b.z);
+  { const { car, run } = await setup(clean, best.x, best.z, best.yaw); run(1, { handbrake: true }); const p = car.pose().p; run(10, { handbrake: true }); const d = move(car.pose().p, p); check('найкрутіша вулиця: ручник тримає', d < 0.15 && car.contacts() === 4, `${at}, з'їхала на ${(d * 100).toFixed(1)} см за 10 с`); }
+  { const { car, run } = await setup(clean, best.x, best.z, best.yaw); run(1, {}); const p = car.pose().p; run(5, {}); const d = move(car.pose().p, p); check('без газу машина не котиться сама', d < 0.15, `за 5 с ${(d * 100).toFixed(1)} см`); }
+  { const { car, run, upY } = await setup(clean, best.x, best.z, best.yaw); const y = car.pose().p.y; run(1.5, { throttle: 1 }); check('рушає вгору', car.speed > 5 && car.pose().p.y > y - 0.1 && upY() > 0.9, `${(car.speed * 3.6).toFixed(0)} км/год за 1.5 с`); }
+  { const { car, run } = await setup(clean, best.x, best.z, best.yaw + Math.PI); run(1, { throttle: 1 }); const p = car.pose().p, v = car.speed; run(8, { throttle: -1 }, () => car.speed < 0.6); check('гальмує вниз', car.speed < 1, `з ${(v * 3.6).toFixed(0)} км/год за ${move(car.pose().p, p).toFixed(1)} м`); }
+}
+{ // земля з рельєфом і тротуари: кинуте згори ніде не провалюється, висота фізики = висота рельєфу
+  const { ph } = await setup(sumy), [x0, z0, x1, z1] = sumy.play; ph.step(); let worst = 0, holes = 0, n = 0;
+  for (let x = x0 + 1; x < x1; x += 3.7) for (let z = z0 + 1; z < z1; z += 3.7) { n++; const g = hill.height(x, z), hit = ph.world.castRay(new RAPIER.Ray({ x, y: g + 0.9, z }, { x: 0, y: -1, z: 0 }), 3, true, undefined, undefined, undefined, undefined, (c) => ph.surface(c.handle) === 'ground'); if (!hit) holes++; else { const up = 0.9 - hit.timeOfImpact; worst = Math.max(worst, -up, up - sumy.high); } }
+  check('фізична земля збігається з рельєфом', holes === 0 && worst < 0.02, `${n} точок, дірок ${holes}, найбільше відхилення ${(worst * 100).toFixed(1)} см`);
 }
 check('назви вулиць', roads.nearest(0, -35, true)?.street.name === 'Покровська площа' && roads.nearest(-160, 20, true)?.street.name === 'Петропавлівська вулиця', `${roads.nearest(0, -35, true)?.street.name}; ${roads.nearest(-160, 20, true)?.street.name}`);
 { // круг площею: сам їде 60 с і тримається дороги

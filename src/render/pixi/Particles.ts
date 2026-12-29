@@ -36,7 +36,7 @@ class Pool {
     b.x = p.x; b.y = p.y; b.z = p.z; b.vx = vx; b.vy = vy; b.vz = vz; b.life = b.max = life; b.size = size; b.turn = Math.random() * 6;
   }
 
-  update(dt: number, eye: Vec3, shape: (b: Bit, eye: Vec3, pos: Float32Array, col: Float32Array, i: number) => void): void {
+  update(dt: number, eye: Vec3, ground: (x: number, z: number) => number, shape: (b: Bit, eye: Vec3, pos: Float32Array, col: Float32Array, i: number) => void): void {
     let alive = this.warm > 0 && this.warm-- > 0;
     const keep = Math.exp(-this.drag * dt), n = this.corners;
     this.bits.forEach((b, i) => {
@@ -45,7 +45,8 @@ class Pool {
       b.life -= dt;
       b.vy -= 9.8 * dt; b.vx *= keep; b.vz *= keep;
       b.x += b.vx * dt; b.y += b.vy * dt; b.z += b.vz * dt; b.turn += dt * 9;
-      if (b.y < 0.02) { b.y = 0.02; if (b.vy < 0) b.vy *= -this.bounce; b.vx *= 0.7; b.vz *= 0.7; }
+      const floor = ground(b.x, b.z) + 0.02;
+      if (b.y < floor) { b.y = floor; if (b.vy < 0) b.vy *= -this.bounce; b.vx *= 0.7; b.vz *= 0.7; }
       shape(b, eye, this.pos, this.col, i);
     });
     if (!alive && !this.mesh.visible) return;
@@ -62,7 +63,10 @@ export class Particles {
   private readonly sparks: Pool; private readonly shards: Pool;
   private readonly glass = [0, 0, 0, 0, 0, 0];
 
-  constructor(parent: Container3D) {
+  private readonly ground: (x: number, z: number) => number;
+
+  constructor(parent: Container3D, ground: (x: number, z: number) => number) {
+    this.ground = ground;
     this.sparks = new Pool(260, 4, true, 0.35, 0.6, parent);
     this.shards = new Pool(180, 3, false, 0.25, 0.4, parent);
   }
@@ -80,16 +84,16 @@ export class Particles {
       this.glass[i] = s;
     });
     // іскра = смужка вздовж руху, повернута до камери; біла на початку, далі червоніє
-    this.sparks.update(dt, eye, (b, e, pos, col, i) => {
+    this.sparks.update(dt, eye, this.ground, (b, e, pos, col, i) => {
       const t = b.life / b.max, L = 0.028, ex = e.x - b.x, ey = e.y - b.y, ez = e.z - b.z;
       let sx = b.vy * ez - b.vz * ey, sy = b.vz * ex - b.vx * ez, sz = b.vx * ey - b.vy * ex; const l = b.size / (Math.hypot(sx, sy, sz) || 1);
       sx *= l; sy *= l; sz *= l;
-      const tx = b.x - b.vx * L, ty = Math.max(0.01, b.y - b.vy * L), tz = b.z - b.vz * L, o = i * 12;
+      const tx = b.x - b.vx * L, ty = b.y - b.vy * L, tz = b.z - b.vz * L, o = i * 12;
       pos.set([b.x - sx, b.y - sy, b.z - sz, b.x + sx, b.y + sy, b.z + sz, tx + sx, ty + sy, tz + sz, tx - sx, ty - sy, tz - sz], o);
       const a = Math.min(1, t * 2.5), r = 3.2, g = 0.5 + 1.3 * t, u = 0.05 + 0.5 * t * t;
       for (let k = 0; k < 4; k++) col.set([r, g, u, k < 2 ? a : 0], i * 16 + k * 4);
     });
-    this.shards.update(dt, eye, (b, _e, pos, col, i) => {
+    this.shards.update(dt, eye, this.ground, (b, _e, pos, col, i) => {
       const c = Math.cos(b.turn) * b.size, s = Math.sin(b.turn) * b.size;
       pos.set([b.x + c, b.y + s, b.z, b.x - s, b.y + c * 0.6, b.z + c, b.x - c, b.y - s * 0.5, b.z - s], i * 9);
       const flash = 0.45 + 0.55 * Math.abs(Math.sin(b.turn * 2.3)), a = Math.min(1, b.life * 2) * 0.8;

@@ -1,4 +1,5 @@
 import RAPIER from '@dimforge/rapier3d-compat';
+import { Terrain } from '../core/terrain.ts';
 import { axisAngle } from '../core/types.ts';
 import type { Surface } from '../core/damage.ts';
 import type { Level, Vec3 } from '../core/types.ts';
@@ -8,6 +9,7 @@ export const STEP = 1 / 60;
 /** Світ Rapier: земля, стіни будинків, стовпи. Рухомі тіла додають інші модулі. */
 export class PhysicsWorld {
   readonly world: RAPIER.World;
+  readonly terrain: Terrain;
   private readonly walls = new Set<number>();
   private readonly surfaces = new Map<number, Surface>();
 
@@ -19,10 +21,12 @@ export class PhysicsWorld {
   private constructor(level: Level) {
     this.world = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
     this.world.timestep = STEP;
+    const land = (this.terrain = new Terrain(level.terrain)), top = (x: number, z: number) => land.height(x, z) + level.high;
     const fixed = (d: RAPIER.ColliderDesc, x: number, y: number, z: number, friction = 0.4, surface: Surface = 'stone') => { const c = this.world.createCollider(d.setTranslation(x, y, z).setFriction(friction)); this.surfaces.set(c.handle, surface); return c; };
-    const pole = (x: number, z: number, r: number, h: number, surface: Surface = 'metal') => fixed(RAPIER.ColliderDesc.cylinder(h / 2, r), x, level.high + h / 2, z, 0.4, surface);
+    const pole = (x: number, z: number, r: number, h: number, surface: Surface = 'metal') => fixed(RAPIER.ColliderDesc.cylinder(h / 2, r), x, top(x, z) + h / 2, z, 0.4, surface);
     const [x0, z0, x1, z1] = level.play;
-    fixed(RAPIER.ColliderDesc.cuboid(900, 1, 900), 0, -1, 0, 1, 'ground');
+    const ground = land.mesh([x0 - 12, z0 - 12, x1 + 12, z1 + 12]);
+    fixed(RAPIER.ColliderDesc.trimesh(ground.v, ground.i, RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES), 0, 0, 0, 1, 'ground');
     if (level.land.i.length) fixed(RAPIER.ColliderDesc.trimesh(new Float32Array(level.land.v), new Uint32Array(level.land.i), RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES), 0, 0, 0, 1, 'ground');
     for (const [ax, az, bx, bz, lo, hi] of level.walls) {
       const l = Math.hypot(bx - ax, bz - az), h = (hi - lo) / 2;
@@ -33,14 +37,14 @@ export class PhysicsWorld {
     for (const [x, z, , kind] of level.lamps) pole(x, z, 0.13, kind ? 3.6 : 8);
     for (const [x, z] of level.signals) pole(x, z, 0.1, 3.5);
     for (const [x, z] of level.bollards) pole(x, z, 0.13, 0.86);
-    for (const [x, z, a] of level.benches) fixed(RAPIER.ColliderDesc.cuboid(0.28, 0.42, 0.9).setRotation(axisAngle(0, 1, 0, a)), x, level.high + 0.42, z, 0.4, 'wood');
+    for (const [x, z, a] of level.benches) fixed(RAPIER.ColliderDesc.cuboid(0.28, 0.42, 0.9).setRotation(axisAngle(0, 1, 0, a)), x, top(x, z) + 0.42, z, 0.4, 'wood');
     // Альтанка: восьмикутний цоколь і сходи як пандус
     const [ax, az, step, base] = level.altanka;
-    fixed(RAPIER.ColliderDesc.cylinder(3, 3.85), ax, 3, az);
-    fixed(RAPIER.ColliderDesc.cuboid(1.1, 0.4, 1.7).setRotation(axisAngle(0, 1, 0, step)), ax + Math.cos(step) * (base + 0.9), 0.4, az - Math.sin(step) * (base + 0.9));
+    fixed(RAPIER.ColliderDesc.cylinder(3, 3.85), ax, 3 + land.height(ax, az), az);
+    fixed(RAPIER.ColliderDesc.cuboid(1.1, 0.4, 1.7).setRotation(axisAngle(0, 1, 0, step)), ax + Math.cos(step) * (base + 0.9), 0.4 + land.height(ax, az), az - Math.sin(step) * (base + 0.9));
     // межі етапу
     const cx = (x0 + x1) / 2, cz = (z0 + z1) / 2, hx = (x1 - x0) / 2, hz = (z1 - z0) / 2;
-    for (const s of [-1, 1]) { fixed(RAPIER.ColliderDesc.cuboid(0.5, 6, hz), cx + s * (hx + 0.7), 6, cz, 0.1); fixed(RAPIER.ColliderDesc.cuboid(hx, 6, 0.5), cx, 6, cz + s * (hz + 0.7), 0.1); }
+    for (const s of [-1, 1]) { fixed(RAPIER.ColliderDesc.cuboid(0.5, 30, hz), cx + s * (hx + 0.7), 0, cz, 0.1); fixed(RAPIER.ColliderDesc.cuboid(hx, 30, 0.5), cx, 0, cz + s * (hz + 0.7), 0.1); }
   }
 
   step(): void { this.world.step(); }

@@ -18,13 +18,34 @@ def pip(p, ring):
     return r
 
 class City:
-    def __init__(s, data, atlas, tess):
+    def __init__(s, data, atlas, tess, land):
         s.d, s.atlas, s.tess = data, atlas, tess; s.hi, s.lo, s.proxy, s.glow, s.jobs = {}, {}, [], [], []
         s.boxes = [(b, min(p[0] for p in b['pts'][0]) - 1, min(p[1] for p in b['pts'][0]) - 1, max(p[0] for p in b['pts'][0]) + 1, max(p[1] for p in b['pts'][0]) + 1) for b in data['buildings']]
         s.streets = [(st, a, c) for st in data['streets'] if st['kind'] != 'service' for a, c in zip(st['pts'], st['pts'][1:])]
         x0, y0, x1, y1 = data['play']; s.near = lambda p, m: x0 - m < p[0] < x1 + m and y0 - m < p[1] < y1 + m
+        s.land, s.skirts = land, []; s.levels()
+    def levels(s):
+        """Висота підлоги zb: рівень землі біля дверей, але схил не сягає вікон. Частини одного будинку стоять на одному рівні."""
+        groups = {}
+        for b in s.d['buildings']: groups.setdefault(b['id'].split('/')[0], []).append(b)
+        for g in groups.values():
+            main = max(g, key=lambda b: (b['base'] < .1, b['area'])); pts = [(a[0] + (q[0] - a[0]) * t / 8, a[1] + (q[1] - a[1]) * t / 8) for b in g if b['base'] < .1 or b is main for a, q in s.edges(b)[0] for t in range(8)]; z = s.land.at(*zip(*pts))
+            e, k = s.edges(main); (ax, ay), (bx, by) = e[k]; L = math.dist(*e[k]); door = float(s.land.at((ax + bx) / 2 + (by - ay) / L, (ay + by) / 2 - (bx - ax) / L)); up = .5 if any(b['use'] == 'shop' for b in g) else 1.0
+            for b in g: b['zb'] = round(max(door, float(z.max()) - up), 3); b['gmin'] = float(z.min())
+    def edges(s, b):
+        """Стіни без зайвих точок і номер головної: довга й близько до вулиці"""
+        if 'edges' in b: return b['edges']
+        edges = []
+        for r in b['pts']:
+            r = [p for i, p in enumerate(r) if math.hypot(p[0] - r[i - 1][0], p[1] - r[i - 1][1]) > .05]; keep = []
+            for i, p in enumerate(r):   # прибрати точки на прямій
+                a, q = r[i - 1], r[(i + 1) % len(r)]; cr = (p[0] - a[0]) * (q[1] - p[1]) - (p[1] - a[1]) * (q[0] - p[0])
+                if abs(cr) > .02 * math.hypot(p[0] - a[0], p[1] - a[1]) * math.hypot(q[0] - p[0], q[1] - p[1]): keep.append(p)
+            edges += [(keep[i], keep[(i + 1) % len(keep)]) for i in range(len(keep))]
+        b['edges'] = edges, max(range(len(edges)), key=lambda i: math.dist(*edges[i]) - 3 * max(0, min(20, s.street_dist([(edges[i][0][k] + edges[i][1][k]) / 2 for k in (0, 1)])))); return b['edges']
     def covered(s, p, z, me):
-        return any(b is not me and x0 < p[0] < x1 and y0 < p[1] < y1 and b['base'] <= z < b['wall'] and pip(p, b['pts'][0]) for b, x0, y0, x1, y1 in s.boxes)
+        z += me['zb']
+        return any(b is not me and x0 < p[0] < x1 and y0 < p[1] < y1 and b['zb'] + b['base'] <= z < b['zb'] + b['wall'] and pip(p, b['pts'][0]) for b, x0, y0, x1, y1 in s.boxes)
     def street_dist(s, p):
         best = 1e9
         for st, a, b in s.streets:
@@ -33,20 +54,18 @@ class City:
     def geo(s, store, cell, m): return store.setdefault(cell, {}).setdefault(m, Geo())
 
     def add(s, b):
+        """Будуємо від нуля, потім піднімаємо на рівень підлоги"""
+        hi, lo, proxy, glow = s.hi, s.lo, s.proxy, s.glow; s.hi, s.lo, s.proxy, s.glow = {}, {}, [], []; s.build(b); z = b['zb']; up = lambda p: (p[0], p[1], p[2] + z)
+        for src, dst in ((s.hi, hi), (s.lo, lo)):
+            for c, ms in src.items():
+                for m, g in ms.items(): t = dst.setdefault(c, {}).setdefault(m, Geo()); t.p.extend(map(up, g.p)); t.n += g.n; t.uv += g.uv; t.l += g.l; t.c += g.c; t.i.extend(i + t.k for i in g.i); t.k += g.k
+        proxy += [(q[0], q[1], q[2] + z, q[3] + z, q[4]) if len(q) == 5 else ([tuple(map(up, t)) for t in q[0]], q[1], q[2]) for q in s.proxy]; glow += map(up, s.glow); s.hi, s.lo, s.proxy, s.glow = hi, lo, proxy, glow
+    def build(s, b):
         rnd = random.Random(b['id']); ring = b['pts'][0]; c = (sum(p[0] for p in ring) / len(ring), sum(p[1] for p in ring) / len(ring))
         near = s.near(c, 45) or any(s.near(p, 5) for p in ring); cell = '%d_%d' % (math.floor(c[0] / CELL), math.floor(c[1] / CELL)); st = STYLE[b['style']]
         col = lin(b['color'] or (rnd.choice(PASTEL) if b['style'] == 'classic' else rnd.choice(['#c9c2b4', '#bdb8ae', '#cfc6b2', '#c2b7a4']))); trim = lin('#e9e3d6') if b['style'] == 'classic' else tuple(min(1, v * 1.12) for v in col)
         roofc = lin({'redbands': '#a5312a', 'classic': rnd.choice(['#7d4a3a', '#6b6f6c', '#8a4433', '#5d6a63'])}.get(b['style'], '#6f6d69')); z0, z1 = b['base'], b['wall']
-        edges = []
-        for r in b['pts']:
-            r = [p for i, p in enumerate(r) if math.hypot(p[0] - r[i - 1][0], p[1] - r[i - 1][1]) > .05]
-            # прибрати точки на прямій
-            keep = []
-            for i, p in enumerate(r):
-                a, q = r[i - 1], r[(i + 1) % len(r)]; cr = (p[0] - a[0]) * (q[1] - p[1]) - (p[1] - a[1]) * (q[0] - p[0])
-                if abs(cr) > .02 * math.hypot(p[0] - a[0], p[1] - a[1]) * math.hypot(q[0] - p[0], q[1] - p[1]): keep.append(p)
-            edges += [(keep[i], keep[(i + 1) % len(keep)]) for i in range(len(keep))]
-        longest = max(range(len(edges)), key=lambda i: math.dist(*edges[i]) - 3 * max(0, min(20, s.street_dist([(edges[i][0][k] + edges[i][1][k]) / 2 for k in (0, 1)]))))
+        edges, longest = s.edges(b)
         for i, (a, q) in enumerate(edges): s.wall(b, a, q, near, cell, st, rnd, col, trim, i == longest)
         s.roof(b, cell, near, roofc, col, trim, rnd)
 
@@ -63,7 +82,8 @@ class City:
             g.poly([P(t0, w0, d0), P(t1, w0, d0), P(t1, w0, d), P(t0, w0, d)], uv, l4(w0), dk)
             for t, f in ((t0, 1), (t1, -1)):
                 pts = [P(t, w0, d0), P(t, w0, d), P(t, w1, d), P(t, w1, d0)]; g.poly(pts if f > 0 else pts[::-1], [(0, 0)] * 4, [LU(t, w0), LU(t, w0), LU(t, w1), LU(t, w1)], c)
-        quad(lo, 0, z0, L, z1, col)
+        quad(lo, 0, z0, L, z1, col); drop = max(0, b['zb'] - float(s.land.at(*zip(*[P(L * i / 8, 0)[:2] for i in range(9)])).min())) + .3 if z0 < .1 else 0   # фундамент до землі нижче підлоги
+        if drop > .35: quad(lo, 0, -drop, L, 0, tuple(v * .55 for v in lin('#a39a8c'))); s.skirts.append((a, q, b['zb'] - drop, b['zb'] + .01))
         lv = max(1, round(b['levels'])); plinth = .55 if z0 < .1 else .1; top = .45; fh = (H - plinth - top) / lv; mid = P(L / 2, 0, 0); front = s.street_dist(mid) < 22
         style = b['style']; shop0 = z0 < .1 and b['use'] == 'shop' and front and style != 'kiosk' and fh > 2.6
         openings = []; k = int((L - .7) // st['bay']) if L > 1.9 else 0; m = (L - k * st['bay']) / 2
@@ -104,7 +124,9 @@ class City:
             for pts, cc in (([P(t0, w0), P(t0, w0, -dp), P(t0, w1, -dp), P(t0, w1)], side), ([P(t1, w0, -dp), P(t1, w0), P(t1, w1), P(t1, w1, -dp)], side), ([P(t0, w1, -dp), P(t1, w1, -dp), P(t1, w1), P(t0, w1)], dark), ([P(t0, w0), P(t1, w0), P(t1, w0, -dp), P(t0, w0, -dp)], trim)):
                 hi.poly(pts, [(0, 0), (.1, 0), (.1, .3), (0, .3)], [LU(t0, w0), LU(t1, w0), LU(t1, w1), LU(t0, w1)], cc)
             if row == 3:   # двері: сходинка й дашок
-                ledge(t0 - .25, t1 + .25, 0, w0, .75, lin('#8d8a84')); ledge(t0 - .3, t1 + .3, w1 + .12, w1 + .24, .95, trim); continue
+                under = b['zb'] - float(s.land.at(*P((t0 + t1) / 2, 0, 1.1)[:2])); ledge(t0 - .25, t1 + .25, -under - .3 if under > .1 else 0, w0, .75, lin('#8d8a84'))
+                for i in range(1, min(12, int((under + w0) / .17))): ledge(t0 - .25, t1 + .25, -under - .5, w0 - .17 * i, .75 + .29 * i, lin('#8d8a84'))   # сходи, якщо підлога вища за землю
+                ledge(t0 - .3, t1 + .3, w1 + .12, w1 + .24, .95, trim); continue
             if row == 2 and style != 'office': continue
             ledge(t0 - .08, t1 + .08, w0 - .09, w0, .13, trim)
             if style == 'classic':
@@ -117,7 +139,7 @@ class City:
                 for e in (tc - bw, tc + bw - .05): ledge(e, e + .05, zf + .08, zf + 1.05, .95, pc)
             elif style != 'classic' and rnd.random() < .06: ledge(t1 - .1, t1 + .65, w0 - .75, w0 - .2, .32, lin('#d6d4ce'))
         # горизонтальні тяги, цоколь, карниз
-        if z0 < .1: ledge(-.05, L + .05, 0, plinth, .06, plc)
+        if z0 < .1: ledge(-.05, L + .05, -drop, plinth, .06, plc)
         if style == 'classic':
             if lv > 1: zf = z0 + plinth + fh; ledge(-.08, L + .08, zf - .12, zf + .06, .09, trim)
             for d, y0, y1 in ((.12, -.55, -.38), (.24, -.38, -.2), (.42, -.2, 0)): ledge(-d, L + d, z1 + y0, z1 + y1, d, trim)

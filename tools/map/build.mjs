@@ -9,23 +9,12 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import ClipperLib from 'clipper-lib';
 import earcut from 'earcut';
+import { readOsm } from './osm.mjs';
 
 const areaName = process.argv[2] ?? 'pokrovska', root = new URL('../../', import.meta.url);
 const cfg = JSON.parse(readFileSync(new URL('areas.json', import.meta.url), 'utf8'))[areaName];
-const xml = readFileSync(new URL('input/map.osm', root), 'utf8');
 
-// ---------- читання OSM ----------
-const kx = 111320 * Math.cos((cfg.origin.lat * Math.PI) / 180), ky = 111270.6;
-const attr = (s, k) => s.match(new RegExp(`\\b${k}="([^"]*)"`))?.[1];
-const nodes = new Map(), ways = new Map(), rels = [];
-for (const m of xml.matchAll(/<(node|way|relation)\b([^>]*?)(\/>|>([\s\S]*?)<\/\1>)/g)) {
-  const [, kind, head, , body = ''] = m, id = attr(head, 'id'), tags = {};
-  for (const t of body.matchAll(/<tag k="([^"]*)" v="([^"]*)"/g)) tags[t[1]] = t[2];
-  if (kind === 'node') nodes.set(id, { id, tags, p: [(attr(head, 'lon') - cfg.origin.lon) * kx, (attr(head, 'lat') - cfg.origin.lat) * ky] });
-  else if (kind === 'way') ways.set(id, { id, tags, refs: [...body.matchAll(/<nd ref="(\d+)"/g)].map((r) => r[1]) });
-  else rels.push({ id, tags, members: [...body.matchAll(/<member type="way" ref="(\d+)" role="([^"]*)"/g)].map((r) => ({ ref: r[1], role: r[2] })) });
-}
-for (const w of ways.values()) { w.pts = w.refs.filter((r) => nodes.has(r)).map((r) => nodes.get(r).p); w.closed = w.refs.length > 3 && w.refs[0] === w.refs.at(-1) && w.pts.length === w.refs.length; }
+const { nodes, ways, rels } = readOsm(root, cfg.origin);
 
 // ---------- фільтр чутливого ----------
 const sensitive = (t) => t.military || t.landuse === 'military' || t.power || t.building === 'military' || t.man_made === 'surveillance' || /^(military|police|prison)$/.test(t.amenity ?? '') || /^(prosecutor|police|security|ministry)$/.test(t.government ?? '');
@@ -44,14 +33,37 @@ const inside = (p, paths) => { let n = 0; const q = up(p); for (const r of paths
 /** Дерево контурів -> [зовнішній контур, ...дірки] */
 const shapes = (paths) => { const c = new C.Clipper(), t = new C.PolyTree(); if (paths.length) c.AddPaths(paths, C.PolyType.ptSubject, true); c.Execute(C.ClipType.ctUnion, t, NZ, NZ); return C.JS.PolyTreeToExPolygons(t).map((e) => [e.outer, ...e.holes].map((r) => r.map(down))); };
 const r2 = (v) => Math.round(v * 100) / 100, r3 = (v) => Math.round(v * 1000) / 1000;
-const triangulate = (paths) => {
-  const v = [], idx = [];
-  for (const sh of shapes(C.Clipper.CleanPolygons(paths, 8).filter((p) => p.length > 2))) {
-    if (Math.abs(area([ring(sh[0])])) < 0.02) continue;
-    const flat = [], holes = []; sh.forEach((r, i) => { if (i) holes.push(flat.length / 2); flat.push(...r.flat()); });
-    const base = v.length / 2; v.push(...flat.map(r3)); for (const i of earcut(flat, holes)) idx.push(base + i);
+// ---------- рельєф ----------
+/** Земля = трикутна сітка: клітинка поділена діагоналлю з південного заходу на північний схід. Усі шари ріжемо по її лініях, тож вони лягають на неї точно. */
+const TR = JSON.parse(readFileSync(new URL('data/terrain.json', root), 'utf8')), CELL = TR.step;
+const LINES = [(p) => p[0] / CELL, (p) => p[1] / CELL, (p) => (p[0] - p[1]) / CELL];
+const onGrid = (paths) => {
+  const v = [], idx = [], seen = new Map(), id = (x, y) => { const k = `${x},${y}`; let i = seen.get(k); if (i === undefined) { i = v.length / 2; seen.set(k, i); v.push(x, y); } return i; };
+  const emit = (ps) => { for (const sh of shapes(ps)) { const flat = [], holes = []; sh.forEach((r, i) => { if (i) holes.push(flat.length / 2); flat.push(...r.flat()); }); const at = []; for (let i = 0; i < flat.length; i += 2) at.push(id(r3(flat[i]), r3(flat[i + 1]))); const t = earcut(flat, holes); for (let k = 0; k < t.length; k += 3) { const [a, b, c] = [at[t[k]], at[t[k + 1]], at[t[k + 2]]]; if (a !== b && b !== c && a !== c) idx.push(a, b, c); } } };
+  const split = (ps, i0, j0, i1, j1) => {   // ділимо навпіл, доки не лишиться одна клітинка, тоді по діагоналі
+    if (!ps.length) return;
+    const q = (a, b, c, d) => and(ps, box([a * CELL, b * CELL, c * CELL, d * CELL]));
+    if (i1 - i0 > 1 && i1 - i0 >= j1 - j0) { const m = (i0 + i1) >> 1; split(q(i0, j0, m, j1), i0, j0, m, j1); split(q(m, j0, i1, j1), m, j0, i1, j1); return; }
+    if (j1 - j0 > 1) { const m = (j0 + j1) >> 1; split(q(i0, j0, i1, m), i0, j0, i1, m); split(q(i0, m, i1, j1), i0, m, i1, j1); return; }
+    const [x0, y0, x1, y1] = [i0 * CELL, j0 * CELL, i1 * CELL, j1 * CELL]; emit(and(ps, [ring([[x0, y0], [x1, y0], [x1, y1]])])); emit(and(ps, [ring([[x0, y0], [x1, y1], [x0, y1]])]));
+  };
+  const c = cfg.view.map((u, i) => (i < 2 ? Math.floor(u / CELL) : Math.ceil(u / CELL)));
+  split(C.Clipper.CleanPolygons(paths, 8).filter((p) => p.length > 2 && Math.abs(C.Clipper.Area(p)) / S / S > 0.02), ...c); return { v, i: idx };
+};
+/** Точки на лінії там, де вона перетинає сітку */
+const lineOnGrid = (r) => r.flatMap((a, i) => { const b = r[(i + 1) % r.length], ts = new Set(); for (const f of LINES) { const p = f(a), q = f(b); for (let c = Math.floor(Math.min(p, q)) + 1; c < Math.max(p, q); c++) ts.add((c - p) / (q - p)); } return [a, ...[...ts].filter((t) => t > 1e-4 && t < 1 - 1e-4).sort((x, y) => x - y).map((t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t])]; });
+/** Шматок рельєфу для ділянки, у метрах відносно Альтанки. pads: рівні майданчики [x, y, радіус] */
+const terrainFor = (rect, ref, pads) => {
+  const i0 = Math.floor((rect[0] - TR.x0) / CELL) - 1, j0 = Math.floor((rect[1] - TR.y0) / CELL) - 1, w = Math.ceil((rect[2] - rect[0]) / CELL) + 4, h = Math.ceil((rect[3] - rect[1]) / CELL) + 4, x0 = TR.x0 + i0 * CELL, y0 = TR.y0 + j0 * CELL;
+  const near = (p) => TR.z[Math.round((p[1] - TR.y0) / CELL) * TR.w + Math.round((p[0] - TR.x0) / CELL)] / 100, zero = near(ref);
+  const z = Array.from({ length: w * h }, (_, k) => TR.z[(j0 + Math.floor(k / w)) * TR.w + i0 + (k % w)] / 100 - zero);
+  for (const [poly, wide] of pads) {   // poly: [зовнішній контур, ...дірки]; рівне все всередині й на wide метрів довкола, далі плавний перехід
+    const d = z.map((_, k) => { const p = [x0 + (k % w) * CELL, y0 + Math.floor(k / w) * CELL]; if (inside(p, poly.map((r, i) => (i ? ring(r).reverse() : ring(r))))) return 0; let m = 1e9; for (const r of poly) r.forEach((a, i) => { const b = r[(i + 1) % r.length], l2 = (b[0] - a[0]) ** 2 + (b[1] - a[1]) ** 2 || 1, t = Math.max(0, Math.min(1, ((p[0] - a[0]) * (b[0] - a[0]) + (p[1] - a[1]) * (b[1] - a[1])) / l2)); m = Math.min(m, Math.hypot(a[0] + (b[0] - a[0]) * t - p[0], a[1] + (b[1] - a[1]) * t - p[1])); }); return m; });
+    const inn = z.filter((_, k) => d[k] < CELL * 0.75).sort((a, b) => a - b), level = inn[inn.length >> 1];
+    d.forEach((q, k) => { const t = Math.min(1, Math.max(0, (q - wide) / 20)); z[k] = level + (z[k] - level) * t * t * (3 - 2 * t); });
   }
-  return { v, i: idx };
+  const base = z[Math.round((ref[1] - y0) / CELL) * w + Math.round((ref[0] - x0) / CELL)];   // нуль висоти = майданчик Альтанки
+  return { x0, y0, step: CELL, w, h, z: z.map((v) => r3(v - base)), ref: r3(zero + base) };
 };
 const relRings = (rel) => {   // склеює відрізки зв'язку в кільця
   const make = (role) => {
@@ -114,7 +126,7 @@ for (const b of blds) {
   let lo = 0, hi = 40; for (let i = 0; i < 14; i++) { const m = (lo + hi) / 2; inset(-m).length ? (lo = m) : (hi = m); }
   const over = b.style === 'kiosk' ? 0.25 : 0.45, rise = Math.min(b.style === 'redbands' ? 3.4 : 4.2, (lo + over) * 0.5), v = [], idx = [], N = 7;
   const lv = Array.from({ length: N + 1 }, (_, i) => -over + ((lo + over) * i) / N * 0.985);
-  const rings = lv.map(inset), hAt = (i) => (rise * i) / N;
+  const rings = lv.map((d) => inset(-d)), hAt = (i) => (rise * i) / N;
   for (let i = 0; i <= N; i++) {
     const key = new Map(); if (i < N) for (const r of rings[i + 1]) for (const p of r) key.set(`${p.X},${p.Y}`, 1);
     const g = i < N ? minus(rings[i], rings[i + 1]) : rings[N];
@@ -228,7 +240,8 @@ const altParts = parts.concat(grab((t) => t['building:part'])).filter((p, i, a) 
 const out = {
   attribution: '© учасники OpenStreetMap, ODbL', title: cfg.title, origin: cfg.origin, play: cfg.play, view: cfg.view,
   streets: streets.map((s) => ({ ...s, width: r2(s.width), pts: s.pts.map((p) => p.map(r2)) })), blocks: blocks.map(({ id, outline }) => ({ id, outline })), buildings: blds,
-  ground: Object.fromEntries(Object.entries(ground).map(([k, p]) => [k, triangulate(p)])), roadEdge: shapes(road).flatMap((s) => s.map((r) => r.map((p) => p.map(r3)))),
+  ground: Object.fromEntries(Object.entries(ground).map(([k, p]) => [k, onGrid(p)])), roadEdge: shapes(road).flatMap((s) => s.map((r) => lineOnGrid(r).map((p) => p.map(r3)))),
+  terrain: terrainFor(cfg.view, altC, [...shapes(water).filter(([o]) => Math.abs(area([ring(o)])) > 3).map((o) => [o, CELL * 1.45]), [[circle(altC, 13).map(down)], CELL * 1.45]]), terrainSource: TR.attribution,
   altanka: { center: altC.map(r3), parts: altParts }, trees, lamps, benches, signals, crossings: cross, barriers, bollards,
 };
 writeFileSync(new URL(`data/${areaName}.json`, root), JSON.stringify(out));

@@ -7,6 +7,20 @@ def lin(c):
     if isinstance(c, str): c = [int(c[i:i + 2], 16) / 255 for i in (1, 3, 5)]
     return tuple(v / 12.92 if v <= .04045 else ((v + .055) / 1.055) ** 2.4 for v in c)
 
+class Terrain:
+    """Рельєф: сітка висот, клітинка поділена діагоналлю з південного заходу на північний схід. Та сама формула в src/core/terrain.ts"""
+    def __init__(s, d):
+        s.x0, s.y0, s.step, s.w, s.h = d['x0'], d['y0'], d['step'], d['w'], d['h']; s.z = np.array(d['z'], float).reshape(s.h, s.w); s.gy, s.gx = np.gradient(s.z, s.step)
+    def _cell(s, x, y):
+        u, v = (np.asarray(x, float) - s.x0) / s.step, (np.asarray(y, float) - s.y0) / s.step; i, j = np.clip(np.floor(u).astype(int), 0, s.w - 2), np.clip(np.floor(v).astype(int), 0, s.h - 2); return i, j, u - i, v - j
+    def at(s, x, y):
+        i, j, u, v = s._cell(x, y); a, b, c, d = s.z[j, i], s.z[j, i + 1], s.z[j + 1, i + 1], s.z[j + 1, i]
+        return np.where(u >= v, a + (b - a) * u + (c - b) * v, a + (d - a) * v + (c - d) * u)
+    def normal(s, x, y):
+        """Плавна нормаль, щоб трикутники сітки не було видно"""
+        i, j, u, v = s._cell(x, y); f = lambda g: (g[j, i] * (1 - u) + g[j, i + 1] * u) * (1 - v) + (g[j + 1, i] * (1 - u) + g[j + 1, i + 1] * u) * v
+        n = np.stack([-f(s.gx), -f(s.gy), np.ones(np.shape(u))], -1); return n / np.linalg.norm(n, axis=-1, keepdims=True)
+
 class Geo:
     """Одна сітка одного матеріалу"""
     def __init__(s): s.p, s.n, s.uv, s.l, s.c, s.i, s.k = [], [], [], [], [], [], 0
