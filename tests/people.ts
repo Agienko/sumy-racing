@@ -1,5 +1,7 @@
 /** Перехожі без браузера: npm test */
 import { PEOPLE } from '../src/config/people.ts';
+import { Band } from '../src/band/Band.ts';
+import { BAND } from '../src/config/band.ts';
 import { createPeople } from '../src/game/crowd.ts';
 import type { PeopleData } from '../src/people/Paths.ts';
 import type { Threat } from '../src/people/People.ts';
@@ -67,6 +69,27 @@ if (!only || only === 'zebra') { // гравець проїжджає повз �
   check('звичайна їзда смугою людей на тротуарі не лякає', leaps <= 1, `стрибків ${leaps}`);
   const q = p.list[0]; q.mood = 'leap'; q.time = 0; q.span = 0.3; q.vx = 3; q.vz = 0; me.x = q.x + 30; me.v = me.vx = me.vz = 0; let back = 0; for (let i = 0; i < 6 / DT && !back; i++) { p.step(DT, me); if ((q.mood as string) === 'walk' && q.speed > 0.8) back = i * DT; }
   check('після стрибка йде далі', back > 0, `за ${back.toFixed(1)} с`);
+}
+if (!only || only === 'band') { // вуличний гурт: люди підходять, слухають, розходяться; машина в'їжджає в юрбу
+  const S = BAND.at, city2 = { ...level, band: S }, ph = await PhysicsWorld.create(city2); for (const k of keysAround(level, S.x, S.z, 160)) build(ph, k); ph.step();
+  const homes = new Band(S), flat = [...homes.homes, ...homes.spots].map((g) => ph.floor(g.x, g.z) - ph.terrain.height(g.x, g.z)); check('усі місця гурту й слухачів на тротуарі мосту', flat.every((h) => Math.abs(h - level.high) < 0.03), `${flat.length} місць, від ${Math.min(...flat).toFixed(2)} до ${Math.max(...flat).toFixed(2)} м`);
+  const me = car(278, 41), t = new Traffic(cars, ph.terrain, rng(5)), p = createPeople(city2, data, ph, t, () => false, rng(6)), b = p.band!; p.fill(me);
+  const was = new Map<number, string>(); let came = 0, left = 0, top = 0, low = 99, silent = 0, shows = 0, road = 0, jump = 0, close = 9, n = 0, sum = 0, last = b.show; const start = b.crowd;
+  for (let i = 0; i < 180 / DT; i++) {
+    t.step(DT, me, () => false); p.step(DT, me); if (b.show !== last) { shows++; last = b.show; }
+    if (b.on.some((v) => !v)) silent++; n++; sum += b.crowd; top = Math.max(top, b.crowd); low = Math.min(low, b.crowd);
+    for (const q of p.list) { const w = was.get(q.id); if (q.mood === 'listen' && w === 'join') came++; if (w === 'listen' && q.mood === 'walk') left++; was.set(q.id, q.mood); if (q.goal) { if (q.onRoad) road++; if (w) jump = Math.max(jump, Math.hypot(q.x - q.px, q.z - q.pz)); } }
+    if (i % 30 === 0) { const c = p.list.filter((q) => q.mood === 'listen'); c.forEach((q, k) => c.slice(k + 1).forEach((o) => { close = Math.min(close, Math.hypot(o.x - q.x, o.z - q.z)); })); }
+  }
+  check('перехожі підходять і розходяться', came >= 5 && left >= 3 && sum / n >= 4, `спершу ${start}, підійшло ${came}, пішло ${left}, одночасно ${low}-${top}, у середньому ${(sum / n).toFixed(1)}`);
+  check('гурт грає, відпочиває й грає далі', shows >= 2 && silent === 0, `виступів ${shows + 1} за 3 хв, без музиканта ${(silent * DT).toFixed(1)} с`);
+  check('слухачі не на дорозі й не одне в одному', road === 0 && jump < 0.06 && close > 0.5, `найближче ${close.toFixed(2)} м, крок до ${(jump * 100).toFixed(1)} см`);
+  // машина прямує на гурт
+  const ux = -Math.sin(S.yaw), uz = -Math.cos(S.yaw); let under = 0, back = 0; Object.assign(me, { ux, uz, v: 11, vx: ux * 11, vz: uz * 11 });
+  for (let i = 0; i < 1.35 / DT; i++) { me.x = S.x - ux * (15 - 11 * i * DT); me.z = S.z - uz * (15 - 11 * i * DT); p.step(DT, me); for (const q of p.list) if (Math.abs((q.x - me.x) * ux + (q.z - me.z) * uz) < me.hl && Math.abs((q.x - me.x) * uz - (q.z - me.z) * ux) < me.hw) under++; }
+  Object.assign(me, { x: 278, z: 41, v: 0, vx: 0, vz: 0 }); const off = b.on.filter((v) => !v).length;
+  for (let i = 0; i < 30 / DT && !back; i++) { p.step(DT, me); if (b.on.every(Boolean)) back = i * DT; }
+  check('від машини відскакують, музиканти вертаються', under === 0 && off > 0 && back > 0, `під машиною ${under}, розбіглось музикантів ${off}, знову всі за ${back.toFixed(1)} с`);
 }
 console.log(`     налаштовано людей: ${PEOPLE.count}`);
 process.exit(failed ? 1 : 0);

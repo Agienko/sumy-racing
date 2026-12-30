@@ -8,7 +8,7 @@ export class Input {
   readonly touch = new Touch((code, on) => { if (on) this.down.add(code); else this.down.delete(code); }, (code) => this.pressed.add(code));
 
   constructor() {
-    const used = /^(Key[WASDCR]|Arrow\w+|Space|F3|Escape|Enter|NumpadEnter)$/;
+    const used = /^(Key[WASDCRM]|Arrow\w+|Space|F3|Escape|Enter|NumpadEnter)$/;
     window.addEventListener('keydown', (e) => {
       if (used.test(e.code) && !e.metaKey && !e.ctrlKey) e.preventDefault();
       if (!e.repeat) { this.down.add(e.code); this.pressed.add(e.code); }

@@ -1,15 +1,21 @@
+import type { Band } from '../band/Band.ts';
+import { enjoy, perform } from '../band/moves.ts';
+import { PARTS, SONGS } from '../band/score.ts';
 import { inside } from '../core/terrain.ts';
-import { clamp, mixPose, rotate } from '../core/types.ts';
+import { clamp, lerp, mixPose, rotate } from '../core/types.ts';
 import type { Level, MiniMapData, Pose } from '../core/types.ts';
 import { PhysicsWorld, STEP } from '../physics/PhysicsWorld.ts';
 import { Debris } from '../physics/Debris.ts';
 import { Vehicle } from '../physics/Vehicle.ts';
 import type { DriveInput } from '../physics/Vehicle.ts';
 import { TrafficBodies } from '../physics/TrafficBodies.ts';
+import { Parked } from '../traffic/Parked.ts';
+import type { ParkedData } from '../traffic/Parked.ts';
 import { Traffic } from '../traffic/Traffic.ts';
 import type { PeopleData } from '../people/Paths.ts';
 import type { People, Person, Threat } from '../people/People.ts';
 import type { TrafficData } from '../traffic/Network.ts';
+import type { Hook } from '../traffic/Overhead.ts';
 import { PEOPLE } from '../config/people.ts';
 import { VEHICLE } from '../config/vehicle.ts';
 import type { CameraState, GameRenderer, PersonFrame } from '../render/api.ts';
@@ -35,6 +41,7 @@ export class Game {
   readonly vehicle: Vehicle;
   readonly damage: Damage;
   readonly traffic: Traffic;
+  readonly parked: Parked;
   readonly bodies: TrafficBodies;
   readonly people: People;
   private readonly debris: Debris;
@@ -58,7 +65,7 @@ export class Game {
   private readonly physics: PhysicsWorld; private readonly renderer: GameRenderer; private readonly level: Level; private readonly tiles: Tiles;
   private wet = 0;
 
-  constructor(level: Level, map: MiniMapData, traffic: TrafficData, people: PeopleData, physics: PhysicsWorld, renderer: GameRenderer, tiles: Tiles) {
+  constructor(level: Level, map: MiniMapData, traffic: TrafficData, parked: ParkedData, people: PeopleData, physics: PhysicsWorld, renderer: GameRenderer, tiles: Tiles) {
     this.level = level; this.tiles = tiles; this.physics = physics; this.renderer = renderer; this.roads = new Roads(level, map.walks);
     const s = this.roads.lane(START.x, START.z, START.dx, START.dz) ?? { x: 0, z: 0, yaw: 0 };
     this.vehicle = new Vehicle(physics, Vehicle.stand(physics, s.x, s.z, s.yaw));
@@ -66,7 +73,10 @@ export class Game {
     this.damage = new Damage(this.debris);
     this.prev = this.next = this.vehicle.pose();
     this.traffic = new Traffic(traffic, physics.terrain);
-    this.bodies = new TrafficBodies(physics, this.traffic);
+    this.parked = new Parked(parked, physics.terrain, level.high);
+    this.parked.clear(s.x, s.z, 4);
+    this.traffic.parked = (x, z, r) => this.parked.near(x, z, r);
+    this.bodies = new TrafficBodies(physics, this.traffic, this.parked);
     this.traffic.fill(this.player(0));
     this.people = createPeople(level, people, physics, this.traffic, this.seen);
     this.people.fill(this.me);
@@ -96,13 +106,14 @@ export class Game {
     // задня вісь іде вбік; під ручником її колеса стоять
     const slip = Math.max(Math.abs(side - w.y * VEHICLE.wheels.rearZ), drive.handbrake ? Math.abs(v.speed) * 0.7 : 0);
     this.speaker.update({ dt, paused: this.paused, cabin: this.camera.cabin, speed: v.speed, throttle: drive.throttle > 0 || v.speed < 0.5 ? drive.throttle : 0, slip: Math.hypot(b.x, b.z) > 1 ? slip : 0, grounded: v.contacts() > 1, ...this.damage.takeNoise(),
-      ear: { x: e.eye.x, z: e.eye.z, rx: -dz / l, rz: dx / l }, cars: this.traffic.cars, water: this.waterFar });
+      ear: { x: e.eye.x, z: e.eye.z, rx: -dz / l, rz: dx / l }, cars: this.traffic.cars.filter((c) => !c.empty), water: this.waterFar, band: this.people.band });
   }
 
   /** Гравець очима інших водіїв */
   private player(dt: number): Threat {
     const { p, q } = this.next, f = rotate(q, { x: 0, y: 0, z: 1 }), l = Math.hypot(f.x, f.z) || 1, v = this.vehicle.body.linvel(), m = this.me;
     m.x = p.x; m.z = p.z; m.ux = f.x / l; m.uz = f.z / l; m.v = v.x * m.ux + v.z * m.uz;
+    m.below = this.physics.terrain.below(p.x, p.z, p.y);
     m.vx = v.x; m.vz = v.z; m.turn = this.vehicle.body.angvel().y;
     m.still = Math.hypot(v.x, v.z) < 0.6 ? m.still + dt : 0;
     return m;
@@ -125,9 +136,13 @@ export class Game {
   /** Машина в річці: сама повертається на дорогу, як після R */
   private sunk(): boolean { const { p } = this.next; return this.level.water.some((w) => p.y < w.y + 0.1 && inside(p.x, p.z, w.pts)); }
 
+  /** Машина опинилась під землею: дно водойм на 1,5 м нижче рельєфу, тож глибше бути нічому */
+  private lost(): boolean { const { p } = this.next; const land = this.physics.terrain; return p.y < Math.min(land.ground(p.x, p.z), land.height(p.x, p.z, p.y)) - 3; }
+
   place(x: number, z: number, yaw: number): void {
     this.vehicle.reset(x, z, yaw);
     this.traffic.clear(x, z, 9);
+    this.parked.clear(x, z, 4);
     this.prev = this.next = this.vehicle.pose();
     this.people.clear(x, z, 4);
     this.camera.snap();
@@ -136,6 +151,7 @@ export class Game {
   tick(ms: number): void {
     const start = performance.now(), dt = Math.min(ms / 1000, 0.1);
     if (this.input.take('Escape')) { this.menu.back(); this.input.clear(); }
+    if (this.input.take('KeyM')) { this.menu.toggleMap(); this.input.clear(); }
     if (this.menu.screen) { const k = this.input.menu(); if (k.move) this.menu.move(k.move); if (k.turn) this.menu.pick(k.turn); if (k.pick) this.menu.pick(0); if (!this.menu.screen) this.input.clear(); }
     this.input.touch.show(!this.menu.screen);
     if (!this.paused && this.settings.quality === 'auto' && this.auto.frame(ms)) this.setLevel(this.auto.level);
@@ -153,6 +169,7 @@ export class Game {
       this.acc -= STEP;
       const me = this.player(STEP);
       this.traffic.step(STEP, me, this.seen);
+      this.parked.step(STEP, me, this.traffic.cars);
       this.people.step(STEP, me);
       this.bodies.before(me);
       v.update(drive);
@@ -166,15 +183,16 @@ export class Game {
       this.bodies.after();
     }
     this.wet = this.sunk() ? this.wet + (this.paused ? 0 : dt) : 0;
-    if (this.wet > 1.2) { this.wet = 0; this.recover(); }
+    if (this.wet > 1.2 || this.lost()) { this.wet = 0; this.recover(); }
     const t = this.acc / STEP, car = mixPose(this.prev, this.next, t);
-    this.eye = this.camera.update(car, v.body.linvel(), this.paused ? 0 : dt, (a, b) => this.physics.clearTo(a, b), (x, z) => this.physics.terrain.height(x, z));
+    this.eye = this.camera.update(car, v.body.linvel(), this.paused ? 0 : dt, (a, b) => this.physics.clearTo(a, b), (x, z) => this.physics.terrain.height(x, z, car.p.y));
     this.hear(dt, drive);
     this.renderer.render({
       dt: this.paused ? 0 : dt, camera: this.eye, cabin: this.camera.cabin, car, wheels: [0, 1, 2, 3].map((i) => v.wheel(i)), steer: v.steer,
       braking: drive.handbrake || (drive.throttle < 0 && v.speed > 0.5), speedKmh: Math.abs(v.speed) * 3.6, damage: this.damage.frame(t),
-      traffic: this.traffic.cars.map((c) => ({ id: c.id, model: c.model, paint: c.paint, pose: mixPose(c.last, c.pose, t), spin: c.spin, steer: c.steer, braking: c.mode !== 'drive' || c.accel < -0.7 || c.v < 0.15, blink: this.traffic.blink(c) })),
-      people: this.people.list.map((p) => personFrame(p, t)),
+      traffic: this.traffic.cars.map((c) => ({ id: c.id, model: c.model, paint: c.paint, pose: mixPose(c.last, c.pose, t), spin: c.spin, steer: c.steer, dark: c.empty, braking: c.mode !== 'drive' || c.accel < -0.7 || c.v < 0.15, blink: this.traffic.blink(c), hook: mixHook(c.lastHook, c.hook, t) })),
+      parked: this.parked,
+      people: this.people.list.map((p) => personFrame(p, t, this.people.band)),
       trafficDents: this.bodies.takeDents(), signals: this.traffic.signals.state, street: this.street, menu: this.menu.frame(), touch: this.input.touch.on, debug: this.debug ? this.lines : null,
     });
     this.cpu.push(performance.now() - start);
@@ -207,8 +225,19 @@ function shore(level: Level, x: number, z: number): number {
   return best;
 }
 
-function personFrame(p: Person, t: number): PersonFrame {
+const mixHook = (a: Hook | null, b: Hook | null, t: number): Hook | null => (a && b ? { x: lerp(a.x, b.x, t), z: lerp(a.z, b.z, t), h: lerp(a.h, b.h, t), ux: b.ux, uz: b.uz } : b);
+
+/** Музикант тримає інструмент завжди, а грає лише на своєму місці */
+function bandAct(p: Person, b: Band, t: number): Pick<PersonFrame, 'act' | 'gear'> {
+  const s = b.song, now = { song: b.show % SONGS.length, t: b.clock + t * STEP, beat: s.beat, on: b.playing && p.mood === 'play' };
+  if (p.role < 0) return p.mood === 'listen' ? { act: enjoy(p.seed, { ...now, on: b.playing }, b.after) } : {};
+  const gear = PARTS[p.role]; if (p.mood !== 'play') return gear === 'guitar' || gear === 'bass' ? { gear, act: perform(gear, now) } : { gear };
+  const act = perform(gear, now); act.sit *= Math.min(1, p.time / 0.5);
+  return { gear, act };
+}
+
+function personFrame(p: Person, t: number, band: Band | null): PersonFrame {
   const mix = (a: number, b: number) => a + (b - a) * t, turn = Math.atan2(Math.sin(p.yaw - p.pyaw), Math.cos(p.yaw - p.pyaw));
   const air = p.mood === 'leap' ? Math.sin(Math.min(1, p.time / p.span) * Math.PI) ** 0.6 : 0, down = p.mood === 'land' ? Math.sin(Math.min(1, p.time / PEOPLE.land) * Math.PI) * 0.8 : 0;
-  return { id: p.id, figure: p.figure, seed: p.seed, x: mix(p.px, p.x), y: mix(p.py, p.y) + p.lift, z: mix(p.pz, p.z), yaw: p.pyaw + turn * t, phase: p.phase, stride: Math.min(1.15, p.speed / 1.2), leap: air, crouch: down };
+  return { id: p.id, figure: p.figure, seed: p.seed, x: mix(p.px, p.x), y: mix(p.py, p.y) + p.lift, z: mix(p.pz, p.z), yaw: p.pyaw + turn * t, phase: p.phase, stride: Math.min(1.15, p.speed / 1.2), leap: air, crouch: down, ...(band && (p.goal || p.role >= 0) ? bandAct(p, band, t) : {}) };
 }

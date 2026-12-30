@@ -36,7 +36,7 @@ class Pool {
     b.x = p.x; b.y = p.y; b.z = p.z; b.vx = vx; b.vy = vy; b.vz = vz; b.life = b.max = life; b.size = size; b.turn = Math.random() * 6;
   }
 
-  update(dt: number, eye: Vec3, ground: (x: number, z: number) => number, shape: (b: Bit, eye: Vec3, pos: Float32Array, col: Float32Array, i: number) => void): void {
+  update(dt: number, eye: Vec3, ground: (x: number, z: number, y: number) => number, shape: (b: Bit, eye: Vec3, pos: Float32Array, col: Float32Array, i: number) => void): void {
     let alive = this.warm > 0 && this.warm-- > 0;
     const keep = Math.exp(-this.drag * dt), n = this.corners;
     this.bits.forEach((b, i) => {
@@ -45,7 +45,7 @@ class Pool {
       b.life -= dt;
       b.vy -= 9.8 * dt; b.vx *= keep; b.vz *= keep;
       b.x += b.vx * dt; b.y += b.vy * dt; b.z += b.vz * dt; b.turn += dt * 9;
-      const floor = ground(b.x, b.z) + 0.02;
+      const floor = ground(b.x, b.z, b.y) + 0.02;
       if (b.y < floor) { b.y = floor; if (b.vy < 0) b.vy *= -this.bounce; b.vx *= 0.7; b.vz *= 0.7; }
       shape(b, eye, this.pos, this.col, i);
     });
@@ -63,9 +63,9 @@ export class Particles {
   private readonly sparks: Pool; private readonly shards: Pool;
   private readonly glass = [0, 0, 0, 0, 0, 0];
 
-  private readonly ground: (x: number, z: number) => number;
+  private readonly ground: (x: number, z: number, y: number) => number;
 
-  constructor(parent: Container3D, ground: (x: number, z: number) => number) {
+  constructor(parent: Container3D, ground: (x: number, z: number, y: number) => number) {
     this.ground = ground;
     this.sparks = new Pool(260, 4, true, 0.35, 0.6, parent);
     this.shards = new Pool(180, 3, false, 0.25, 0.4, parent);

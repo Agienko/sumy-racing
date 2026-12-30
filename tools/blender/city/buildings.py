@@ -34,7 +34,7 @@ def jambs(b):
 class City:
     def __init__(s, data, atlas, tess, land, mode='lo', density=.9):
         """mode: 'lo' = прості моделі всього міста, 'hi' = докладні моделі одного блоку"""
-        s.mode, s.den, s.done = mode, density, set()
+        s.mode, s.den, s.done, s.fountain = mode, density, set(), None; s.sprays = []; s.flags = []
         s.d, s.atlas, s.tess = data, atlas, tess; s.hi, s.lo, s.proxy, s.glow, s.jobs = {}, {}, [], [], []
         s.boxes = [(b, min(p[0] for p in b['pts'][0]) - 1, min(p[1] for p in b['pts'][0]) - 1, max(p[0] for p in b['pts'][0]) + 1, max(p[1] for p in b['pts'][0]) + 1) for b in data['buildings']]
         s.streets = [(st, a, c) for st in data['streets'] if st['kind'] != 'service' for a, c in zip(st['pts'], st['pts'][1:])]
@@ -91,6 +91,17 @@ class City:
         proxy += [(q[0], q[1], q[2] + z, q[3] + z, q[4]) if len(q) == 5 else ([tuple(map(up, t)) for t in q[0]], q[1], q[2]) for q in s.proxy]; glow += map(up, s.glow); s.hi, s.lo, s.proxy, s.glow = hi, lo, proxy, glow
     def kit(s, b, k):
         ring = b['pts'][0]; c = (sum(p[0] for p in ring) / len(ring), sum(p[1] for p in ring) / len(ring)); cell = '%d_%d' % (math.floor(c[0] / CELL), math.floor(c[1] / CELL)); s.proxy += k.proxy; s.glow += k.glow
+        if k.jets: X = lambda *p: [round(e, 2) for e in p]; pool = dict(jets=[X(x, z, -y, h, w) for x, y, z, h, w in k.jets], falls=[X(a[0], -a[1], c[0], -c[1], a[2]) for a, c in k.falls]); s.fountain, s.sprays = (pool, s.sprays) if k.falls else (s.fountain, s.sprays + [pool['jets']])   # координати гри. З каскадами лише «Садко», решта фонтанів мають самі струмені
+        s.flags += [[round(x, 2), round(z, 2), round(-y, 2), w, h, kind] for x, y, z, w, h, kind in k.flags]   # координати гри, полотнище малює src/render/pixi/flag.ts
+        if getattr(k, 'split', False):   # довга будівля: кожен трикутник у своїй клітинці, щоб докладною ставала найближча частина, а не все за центром
+            for m, g in k.out().items():
+                seen = {}
+                for i in range(0, len(g.i), 3):
+                    q = g.i[i:i + 3]; at = '%d_%d' % tuple(math.floor(sum(g.p[j][n] for j in q) / 3 / CELL) for n in (0, 1)); t = s.geo(s.hi if s.mode == 'hi' else s.lo, at, m); ids = seen.setdefault(at, {})
+                    for j in q:
+                        if j not in ids: ids[j] = t.k; t.k += 1; t.p.append(g.p[j]); t.n.append(g.n[j]); t.uv.append(g.uv[j]); t.l.append(g.l[j]); t.c.append(g.c[j])
+                        t.i.append(ids[j])
+            return
         for m, g in k.out().items():
             if g.i: t = s.geo(s.hi if s.mode == 'hi' else s.lo, cell, m); t.add(g.p, g.n, g.uv, [(0, 0)] * g.k, g.c, g.i); t.l[-g.k:] = g.l
     def build(s, b):

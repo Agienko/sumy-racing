@@ -3,7 +3,8 @@ import type { DamageFrame, PartState } from '../../core/damage.ts';
 import type { Level, MiniMapData } from '../../core/types.ts';
 import type { FrameState } from '../api.ts';
 import { MenuView } from './MenuView.ts';
-import { MiniMap, RADIUS } from './MiniMap.ts';
+import { MapView } from './MapView.ts';
+import { drawTown, MiniMap, RADIUS } from './MiniMap.ts';
 
 const FONT = 'system-ui, sans-serif', SHADOW = { color: 0x000000, alpha: 0.6, blur: 4, distance: 1 } as const;
 
@@ -45,7 +46,7 @@ export class Hud extends Container {
   private readonly car = new CarState();
   private readonly debugBack = new Graphics();
   readonly menu = new MenuView();
-  private map: MiniMap | null = null;
+  private map: MiniMap | null = null; private chart: MapView | null = null;
   private touch = false; private w = 0; private h = 0;
 
   constructor() {
@@ -59,13 +60,16 @@ export class Hud extends Container {
   /** Дані міста: підпис джерел і мінікарта */
   setup(level: Level, map: MiniMapData): void {
     this.credit.text = level.attribution;
-    this.map = new MiniMap(level, map); this.map.eventMode = 'none';
+    const town = drawTown(level, map);
+    this.map = new MiniMap(town); this.map.eventMode = 'none';
     this.addChildAt(this.map, 0);
+    this.chart = new MapView(level, map, town, () => this.menu.onPick(0, 0));
+    this.addChildAt(this.chart, this.getChildIndex(this.credit));   // підпис джерел видно й на карті
   }
 
   layout(w: number, h: number): void {
     this.w = w; this.h = h;
-    this.menu.layout(w, h);
+    this.menu.layout(w, h); this.chart?.layout(w, h);
     const { touch, map } = this, k = touch ? 0.62 : 1;
     map?.scale.set(k); this.car.scale.set(touch ? 0.72 : 1); this.speed.scale.set(touch ? 0.75 : 1); this.street.scale.set(touch ? 0.85 : 1); this.credit.scale.set(touch ? 0.75 : 1);
     this.speed.anchor.set(touch ? 0.5 : 1, touch ? 0 : 1);
@@ -93,7 +97,7 @@ export class Hud extends Container {
     if (this.street.text !== street) this.street.text = street;
     this.car.update(s.damage);
     this.menu.update(s.menu, s.touch);
-    this.map?.update(s.car);
+    this.map?.update(s.car); this.chart?.update(s.menu?.map ?? false, s.car);
     for (const c of [this.speed, this.car, this.street, this.map]) if (c) c.visible = s.menu === null;
     this.debug.visible = this.debugBack.visible = s.debug !== null;
     if (!s.debug) return;

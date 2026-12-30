@@ -1,5 +1,5 @@
 /** Рух машин без браузера: npm test. Логіка руху та зіткнення з гравцем. */
-import { TRAFFIC } from '../src/config/traffic.ts';
+import { MODELS, TRAFFIC } from '../src/config/traffic.ts';
 import { VEHICLE } from '../src/config/vehicle.ts';
 import { PhysicsWorld } from '../src/physics/PhysicsWorld.ts';
 import { TrafficBodies } from '../src/physics/TrafficBodies.ts';
@@ -40,6 +40,20 @@ const player = (x: number, z: number, o: Partial<Player> = {}): Player => ({ x, 
   check('рух без стрибків', jump < 0.12 && turnMax < 2.2, `стрибок ${(jump * 100).toFixed(1)} см, поворот до ${turnMax.toFixed(1)} рад/с`);
   check('на червоний не їдуть', redRun === 0, `${redRun}`);
   check('немає вічних заторів', worstWait < 60, `найдовше стояла ${worstWait.toFixed(0)} с, ${blockedAt}`);
+}
+{ // маршрутки й тролейбуси: є в потоці біля «Києва» та в центрі, тролейбус майже не з'їжджає з-під дротів, довгі кузови нікого не чіпляють
+  const seen = MODELS.map(() => 0), where: string[] = []; let off = 0, trolley = 0, wait = 0; const pairs = new Set<string>();
+  for (const [x, z] of [[-320, -285], [-60, 120]]) for (const seed of [7, 88]) {
+    const t = new Traffic(data, land, rng(seed)), me = player(x + 25, z - 60), ids = new Set<number>(); t.fill(me);
+    for (let i = 0; i < 60 / DT; i++) {
+      t.step(DT, me, () => false);
+      for (const c of t.cars) { if (!ids.has(c.id)) { ids.add(c.id); seen[c.model]++; } wait = Math.max(wait, c.wait); if (MODELS[c.model].route === 'wire') { trolley++; if (data.paths[c.path].wire === undefined) off++; } }
+      if (i % 8 === 0) for (const a of t.cars) if (a.hl > 3) for (const b of t.cars) if (a !== b && overlap(a, b)) { const k = `${x}:${seed}:${a.id}-${b.id}`; if (!pairs.has(k)) { pairs.add(k); where.push(`${MODELS[a.model].name}/${MODELS[b.model].name} ${a.x.toFixed(0)},${a.z.toFixed(0)}`); } }
+    }
+  }
+  check('маршрутки й тролейбуси їздять', seen[4] >= 8 && seen[5] >= 4 && Math.abs(MODELS.reduce((a, m) => a + m.share, 0) - 1) < 1e-6, MODELS.map((m, i) => `${m.name} ${seen[i]}`).join(', '));
+  check('тролейбус тримається контактної мережі', off === 0, `поза нею ${((off / trolley) * 100).toFixed(1)} % часу`);
+  check('довгі машини нікого не зачіпають', !where.length && wait < 60, `перетинів ${where.length} ${where.slice(0, 5).join('; ')}, найдовше стояли ${wait.toFixed(0)} с`);
 }
 /** Одна машина в точці смуги */
 const single = (t: Traffic, path: number, s: number, v = 10): TrafficCar => { t.cars.length = 0; t.fill(player(9999, 9999)); let c = t.cars[0]; if (!c) { t.fill(player(0, 300)); c = t.cars[0]; } t.cars.length = 0; Object.assign(c, { path, s, prev: -1, plan: [], off: 0, goal: 0, v, wait: 0, stuck: 0, model: 1, hl: 2.25, hw: 0.89 }); t.cars.push(c); return c; };
@@ -87,7 +101,7 @@ const long = (f: (i: number) => boolean) => data.paths.map((_, i) => i).filter((
 }
 { const t = new Traffic(data, land), me = player(20, 40); t.fill(me); const t0 = performance.now(); for (let i = 0; i < 1200; i++) t.step(DT, me, () => false); check('дешево для процесора', true, `${((performance.now() - t0) / 1200).toFixed(3)} мс на крок, ${t.cars.length} з ${TRAFFIC.count} машин`); }
 // ---------- із фізикою ----------
-const physics = await PhysicsWorld.create(Object.assign(level, { signals: data.heads, signs: data.signs, barriers: data.barriers }));
+const physics = await PhysicsWorld.create(Object.assign(level, { signals: data.heads, signs: data.signs, barriers: data.barriers, poles: data.wires.poles }));
 for (const k of keysAround(level, 40, 0, 330)) build(physics, k);
 /** Гравець і потік разом, як у грі. drive: керування гравця */
 const run = (t: Traffic, b: TrafficBodies, v: Vehicle, sec: number, each: (time: number) => void = () => {}, drive = { throttle: 0, steer: 0, handbrake: false }, keep = 0) => {
@@ -112,5 +126,12 @@ for (const [kmh, want] of [[9, 'drive'], [25, 'wreck'], [60, 'wreck']] as const)
   run(t, b, v, 10, (time) => { if (c.mode !== 'drive' && !hit) { hit = time; c.temper = hold; } if (!modes.endsWith(c.mode)) modes += (modes && '>') + c.mode; if (hit) top = Math.max(top, c.v); dents += b.takeDents().length; low = Math.min(low, c.pose.p.y - land.height(c.x, c.z)); side = Math.max(side, Math.hypot(c.x - x0, c.z - z0)); }, { throttle: 0, steer: 0, handbrake: false }, 1);
   check(`удар ${kmh} км/год у машину`, modes.includes('hit') || modes.includes('wreck') ? modes.endsWith(want) && low > -0.25 : false, `${modes}, штовхнуло до ${(top * 3.6).toFixed(0)} км/год, від'їхала ${side.toFixed(1)} м, вм'ятин ${dents}, найнижче ${low.toFixed(2)} м`);
   t.cars.length = 0; b.before(player(0, 0)); v.dispose(); physics.world.removeRigidBody(v.body);
+}
+{ // удар 60 км/год у тролейбус: важкий, майже не рухається й не провалюється
+  const t = new Traffic(data, land, rng(5)), c = single(t, wide, 38, 0), M = MODELS[5]; Object.assign(c, { model: 5, hl: M.length / 2, hw: M.width / 2 });
+  const at = t.net.at(wide, 26, { x: 0, z: 0, ux: 1, uz: 0 }), b = new TrafficBodies(physics, t), v = new Vehicle(physics, Vehicle.stand(physics, at.x, at.z, Math.atan2(at.ux, at.uz)));
+  c.temper = 0.02; run(t, b, v, 0.6, undefined, { throttle: 0, steer: 0, handbrake: true }, 1); v.body.setLinvel({ x: (at.ux * 60) / 3.6, y: 0, z: (at.uz * 60) / 3.6 }, true);
+  let low = 9, top = 0, modes = ''; run(t, b, v, 6, () => { if (!modes.endsWith(c.mode)) modes += (modes && '>') + c.mode; if (c.mode !== 'drive') top = Math.max(top, c.v); low = Math.min(low, c.pose.p.y - land.height(c.x, c.z)); }, undefined, 1);
+  check('удар 60 км/год у тролейбус', modes !== 'drive' && top < 5 && low > -0.25, `${modes}, штовхнуло до ${(top * 3.6).toFixed(0)} км/год, найнижче ${low.toFixed(2)} м`);
 }
 process.exit(failed ? 1 : 0);

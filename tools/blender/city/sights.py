@@ -1,6 +1,7 @@
 """Ще шість впізнаваних місць за фото (джерела в CREDITS.md): краєзнавчий музей, критий ринок, універмаг «Київ», фонтан «Садко», пам'ятник рафінаду, податкова з проїздом.
 Плани з OpenStreetMap, висоти й дрібні розміри оцінено за пропорціями на фото (див. NOTES.md). k = Kit з landmarks.py, усе будується від нуля."""
 import math, random
+import civic, curios, estates, heritage, library, manufaktura, mcd, statues, theatre, trade, venues
 from geo import lin
 from props import box, lathe, tube, TAU
 
@@ -108,7 +109,8 @@ def market(k, b):
 # ---------- універмаг «Київ» ----------
 GLYPH = {'К': [((0, 0), (0, 1)), ((0, .5), (.6, 1)), ((0, .5), (.6, 0))], 'И': [((0, 0), (0, 1)), ((0, 0), (.6, 1)), ((.6, 0), (.6, 1))], 'Ї': [((.15, 0), (.15, .8)), ((0, .98), (.08, .98)), ((.22, .98), (.3, .98))], 'І': [((.12, 0), (.12, 1))],
          'В': [((0, 0), (0, 1)), ((0, 1), (.45, .97)), ((.45, .97), (.5, .55)), ((.5, .55), (0, .52)), ((.5, .5), (.6, .1)), ((.6, .1), (0, 0))], 'У': [((0, 1), (.3, .45)), ((.6, 1), (.2, 0))], 'Н': [((0, 0), (0, 1)), ((.6, 0), (.6, 1)), ((0, .5), (.6, .5))],
-         'Е': [((0, 0), (0, 1)), ((0, 1), (.5, 1)), ((0, .5), (.42, .5)), ((0, 0), (.5, 0))], 'Р': [((0, 0), (0, 1)), ((0, 1), (.5, .95)), ((.5, .95), (.5, .5)), ((.5, .5), (0, .45))], 'М': [((0, 0), (0, 1)), ((0, 1), (.35, .4)), ((.35, .4), (.7, 1)), ((.7, 1), (.7, 0))], 'А': [((0, 0), (.32, 1)), ((.32, 1), (.64, 0)), ((.12, .35), (.52, .35))], 'Г': [((0, 0), (0, 1)), ((0, 1), (.5, 1))]}
+         'Е': [((0, 0), (0, 1)), ((0, 1), (.5, 1)), ((0, .5), (.42, .5)), ((0, 0), (.5, 0))], 'Р': [((0, 0), (0, 1)), ((0, 1), (.5, .95)), ((.5, .95), (.5, .5)), ((.5, .5), (0, .45))], 'М': [((0, 0), (0, 1)), ((0, 1), (.35, .4)), ((.35, .4), (.7, 1)), ((.7, 1), (.7, 0))], 'А': [((0, 0), (.32, 1)), ((.32, 1), (.64, 0)), ((.12, .35), (.52, .35))], 'Г': [((0, 0), (0, 1)), ((0, 1), (.5, 1))],
+         'Т': [((0, 1), (.6, 1)), ((.3, 0), (.3, 1))], 'Ф': [((.38, 0), (.38, 1)), ((.38, .85), (.04, .74)), ((.04, .74), (.04, .4)), ((.04, .4), (.38, .28)), ((.38, .28), (.72, .4)), ((.72, .4), (.72, .74)), ((.72, .74), (.38, .85))]}
 def sign(k, f, t, z, h, text, col):
     """Об'ємні літери над краєм даху: читаються ззовні"""
     a, u, n = f[0], f[5], f[6]; x = t - sum((max(max(p[0], q[0]) for p, q in GLYPH[c]) + .28) * h for c in text) / 2 + .14 * h; w = h * .075
@@ -164,8 +166,19 @@ def kyiv(k, b):
     if k.detail: k.glow += [(*[(f[0][i] + f[1][i]) / 2 + f[6][i] * 1.6 for i in (0, 1)], 2.2) for f in base if f[7] > 9]
 
 # ---------- фонтан «Садко» ----------
+def curtain(k, f, lip, h, low, along):
+    """Вода переливається через край і падає дугою. Рухає її шейдер fallBit: u = метри вздовж краю, v = секунди польоту від краю (до краю менше нуля), колір: частка падіння, 1 = піна внизу"""
+    V = .6; T = math.sqrt(2 * (h + .015 - low) / 9.8); l = k.near((*[(f[0][i] + f[1][i]) / 2 for i in (0, 1)], (h + low) / 2)); side = []
+    for p in (f[0], f[1]):   # на стику двох граней вода тече по бісектрисі, без щілини
+        m = [q[6] for q in lip if min(math.dist(p, q[0]), math.dist(p, q[1])) < .05]; x, y = sum(q[0] for q in m), sum(q[1] for q in m); g = math.hypot(x, y); c = max(.6, (x * f[6][0] + y * f[6][1]) / g); side.append((x / g / c, y / g / c))
+    E = .12; rows = [(-.5, h + .012, -(.5 + E) / V, 0, 0)] + [(E + V * T * j / 7, h + .015 - 4.9 * (T * j / 7) ** 2, T * j / 7, j / 7, 0) for j in range(8)]; e1 = rows[-1][0]; band = [(e1 - .12, low + .012, 0, 0, 1), (e1 + .75, low + .012, .87, 1, 1)]
+    P = lambda w, e, z: (*[f[w][i] + side[w][i] * e for i in (0, 1)], z); n = max(1, round(f[7] / 1.2)); mix = lambda a, c, t: tuple(u + (v - u) * t for u, v in zip(a, c))
+    for a, c in [*zip(rows, rows[1:]), band]:
+        d = math.hypot(c[0] - a[0], c[1] - a[1]); s, z = (a[1] - c[1]) / d, (c[0] - a[0]) / d
+        for i in range(n):
+            q = [(i / n, c), ((i + 1) / n, c), ((i + 1) / n, a), (i / n, a)]; p = [mix(P(0, r[0], r[1]), P(1, r[0], r[1]), t) for t, r in q]; k.F.poly(p, [(along + f[7] * t, r[2]) for t, r in q], [l((*e[:2], (h + low) / 2)) for e in p], (0, 0, 0), (f[6][0] * s, f[6][1] * s, z)); k.F.c[-4:] = [(r[3], r[4], 0) for _, r in q]
 def sadko(k, b):
-    red, black, bronze, foam = lin('#6d423a'), lin('#2b2829'), lin('#4a3320'), lin('#b9ccd3'); ring = b['pts'][0]; o = (.857, -.515); d0 = min(p[0] * o[0] + p[1] * o[1] for p in ring); r = random.Random(3); prev = .1; k.ring(ring, -2, 0, black)
+    red, black, bronze, foam = lin('#6d423a'), lin('#2b2829'), lin('#7f5b35'), lin('#b9ccd3'); ring = b['pts'][0]; o = (.857, -.515); d0 = min(p[0] * o[0] + p[1] * o[1] for p in ring); r = random.Random(3); prev = .1; k.ring(ring, -2, 0, black)
     for i, (d, h) in enumerate(((99, .6), (28.5, 1.15), (21.5, 1.75), (14.5, 2.4))):   # чотири каскади вниз до мосту
         p = inset(clip(ring, o, d0 + d), .02 + .55 * i); fs = k.ring(p, 0, h, red); q = inset(p, .5); z = h - .1
         for f in fs: k.ledge(f, 0, f[7], h - .16, h, .1, black)
@@ -175,15 +188,17 @@ def sadko(k, b):
         for t in t3:
             if (t[1][0] - t[0][0]) * (t[2][1] - t[0][1]) - (t[1][1] - t[0][1]) * (t[2][0] - t[0][0]) < 0: t = t[::-1]
             k.P.poly(list(t), [(e[0] / 8, e[1] / 8) for e in t], [T(e) for e in t], (1, 1, 1), (0, 0, 1))
-        for f in fs:   # завіса води падає з кожного уступу в нижчу чашу
-            if f[6][0] * o[0] + f[6][1] * o[1] < .75 or f[7] < 3 or i == 0: continue
-            n = int(f[7] / (.16 if k.detail else 2.5)); s = f[7] / n; Q = lambda t, z, e: (f[0][0] + f[5][0] * t + f[6][0] * e, f[0][1] + f[5][1] * t + f[6][1] * e, z)
+        lip = [f for f in fs if i and f[7] > .3 and f[6][0] * o[0] + f[6][1] * o[1] > .75]; along = 0.
+        for f in lip:   # завіса води падає з кожного уступу в нижчу чашу
+            k.falls.append(((*f[0], prev), (*f[1], prev)))
+            if k.detail: curtain(k, f, lip, h, prev, along); along += f[7]; continue
+            n = max(1, int(f[7] / 2.5)); s = f[7] / n; Q = lambda t, z, e: (f[0][0] + f[5][0] * t + f[6][0] * e, f[0][1] + f[5][1] * t + f[6][1] * e, z)
             for j in range(n):
-                e, c = r.uniform(.2, .27), dark(foam, r.uniform(.45, .95)); low = prev + r.uniform(0, .05)
-                for (z0, e0), (z1, e1) in (((h + .02, .02), (h - .12, .14)), ((h - .12, .14), (low, e))): sheet(k, k.O, [Q(j * s, z1, e1), Q((j + 1) * s, z1, e1), Q((j + 1) * s, z0, e0), Q(j * s, z0, e0)], c)
+                c = dark(foam, r.uniform(.45, .95))
+                for (z0, e0), (z1, e1) in (((h + .02, .02), (h - .12, .14)), ((h - .12, .14), (prev, .24))): sheet(k, k.O, [Q(j * s, z1, e1), Q((j + 1) * s, z1, e1), Q((j + 1) * s, z0, e0), Q(j * s, z0, e0)], c)
         prev = h - .08
     # Садко з гуслями на скелі, довкола три русалки
-    C = (106.7, 51.3); A = math.atan2(o[1], o[0]); F = turn(C, A); Z = 2.3; G = k.O; n = 14 if k.detail else 5; p3 = lambda x, y, z: (*F(x, y), Z + z); lim = lambda a, c, r0, r1: rod(k, G, p3(*a), p3(*c), r0, r1, n, bronze); bl = lambda c, q, sq=1.: ball(k, G, p3(*c), q, bronze, n, sq)
+    C = (106.7, 51.3); A = math.atan2(o[1], o[0]); F = turn(C, A); Z = 2.3; G = k.B; n = 14 if k.detail else 5; p3 = lambda x, y, z: (*F(x, y), Z + z); lim = lambda a, c, r0, r1: rod(k, G, p3(*a), p3(*c), r0, r1, n, bronze); bl = lambda c, q, sq=1.: ball(k, G, p3(*c), q, bronze, n, sq)
     for x, y, z, q in ((0, 0, .5, 1.05), (.6, .5, .3, .75), (-.5, -.6, .4, .8), (-.3, .6, 1.0, .7), (.1, -.1, 1.45, .72)): bl((x, y, z), q, .85)
     bl((0, 0, 2.35), .36); lim((0, 0, 2.3), (.05, 0, 3.15), .33, .4); bl((.05, 0, 3.2), .38, .6); lim((.05, 0, 3.3), (.08, 0, 3.55), .13, .12); bl((.1, 0, 3.72), .23, 1.2); lathe(G, (*F(.06, 0), Z), [(.27, 3.82), (.2, 4.0), (.02, 4.08)], n, bronze, k.L, True)
     for s in (1, -1): lim((0, .2 * s, 2.35), (.75, .32 * s, 2.45), .2, .16); lim((.75, .32 * s, 2.45), (.85, .3 * s, 1.55), .15, .1); bl((.95, .3 * s, 1.5), .15, .6); lim((.05, .4 * s, 3.2), (.3, .58 * s, 2.75), .13, .1); lim((.3, .58 * s, 2.75), (.68, .2 * s, 2.85), .1, .07)
@@ -194,15 +209,9 @@ def sadko(k, b):
         lim(q(1.68, .3, 1.45), q(1.4, .9, 1.75), .09, .06); lim(q(1.68, -.12, 1.45), q(2.05, -.45, 1.0), .09, .06); prv = (1.5, 0, .55)
         for j in range(1, 8): t = j / 7; cur = (1.5 + .45 * math.sin(t * 4), -1.9 * t, .5 + .25 * math.sin(t * 6) + .9 * t ** 3); lim(q(*prv), q(*cur), .27 * (1 - .75 * (j - 1) / 7), .27 * (1 - .75 * t)); prv = cur
         for s in (1, -1): sheet(k, G, [p3(*q(*e)) for e in (prv, (prv[0] + .45 * s, prv[1] - .15, prv[2] + .55), (prv[0] + .12 * s, prv[1] - .1, prv[2] + .45))], bronze)
-    # струмені: пучки тонких дуг
+    # струмені малює гра (src/render/pixi/fountain.ts), звідси лише місця сопел: висота струменя, розліт
     for x, y, h, wide in ((-4.5, 6, 5.2, .9), (-5, 12, 6.4, 1.1), (-3.5, 18, 5.2, .9), (-5.5, -4, 4.4, .8), (4, 24, 3.4, .6), (1.5, 9, 3.2, .6), (17, 13, 2.2, .5), (17, 20, 2.2, .5), (10, 16, 2.4, .5)):
-        c = F(x, y); z0 = 2.2 if x < 5 else 1.5 if x < 12 else .95
-        for j in range(44 if k.detail else 5):   # тонкі дуги, що нагорі рвуться на краплі
-            a = r.random() * TAU; w = wide * r.uniform(.1, 1); hh = h * r.uniform(.6, 1) * (1 - .3 * w / wide); col = dark(foam, r.uniform(.6, 1)); at = lambda t: (c[0] + w * t * math.cos(a), c[1] + w * t * math.sin(a), z0 + hh * (1 - (1 - 1.75 * t) ** 2)); m = 7 if k.detail else 4
-            for i in range(m):
-                t0, t1 = i / m, (i + 1) / m
-                if k.detail and t0 > .3: t1 = t0 + (t1 - t0) * r.uniform(.35, .8)
-                rod(k, k.O, at(t0), at(t1), *((.007 + .010 * t0, .007 + .010 * t1) if k.detail else (.03, .04)), 3, col)
+        k.jets.append((*F(x, y), 2.3 if x < 5 else 1.65 if x < 12 else 1.05, (h, wide)))
 
 # ---------- пам'ятник рафінаду («Сахарок») ----------
 def sugar(k, b):
@@ -272,4 +281,4 @@ def tax(k, b):
             for x in range(3): pane(f, t - h + g * x + .06, t - h + g * (x + 1) - .06, z0 + .75, z0 + 2.07, .54, r.choice((0, 0, 3, 3, 1)), 1)
             if k.detail and j % 2: k.ledge(f, t - .4, t + .4, z0 + .02, z0 + .58, .85, lin('#d6d4ce'), .52)
 
-KINDS = dict(tax=tax, museum=museum, market=market, kyiv=kyiv, sadko=sadko, sugar=sugar)
+KINDS = dict(manufaktura=manufaktura.build, mcd=mcd.build, theatre=theatre.build, library=library.build, tax=tax, museum=museum, market=market, kyiv=kyiv, sadko=sadko, sugar=sugar, **heritage.KINDS, **civic.KINDS, **estates.KINDS, **trade.KINDS, **statues.KINDS, **curios.KINDS, **venues.KINDS)

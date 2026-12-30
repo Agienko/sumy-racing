@@ -2,7 +2,7 @@ import { Container, Graphics, Rectangle, Text } from 'pixi.js';
 import type { MenuFrame } from '../api.ts';
 
 const FONT = 'system-ui, sans-serif', LIGHT = 0xfff3e2, WARM = 0xffb072, W = 460, ROW = 50;
-const KEYS = [['W A S D, стрілки', 'їхати й повертати'], ['Пробіл', 'ручне гальмо'], ['C', 'камера: позаду або з салону'], ['R', 'повернутися на дорогу'], ['Esc', 'пауза'], ['F3', 'показники швидкодії']];
+const KEYS = [['W A S D, стрілки', 'їхати й повертати'], ['Пробіл', 'ручне гальмо'], ['C', 'камера: позаду або з салону'], ['R', 'повернутися на дорогу'], ['M', 'карта'], ['Esc', 'пауза'], ['F3', 'показники швидкодії']];
 const TOUCHES = [['Ліворуч', 'кермо: тягни вбік'], ['Праворуч', 'газ, гальмо, ручник'], ['Угорі', 'на дорогу, камера, пауза'], ['Телефон', 'краще тримати горизонтально']];
 const text = (t: string, size: number, weight: '400' | '600' | '700' = '400', fill = LIGHT) => new Text({ text: t, style: { fontFamily: FONT, fill, fontSize: size, fontWeight: weight } });
 
@@ -36,9 +36,9 @@ export class MenuView extends Container {
   }
 
   update(m: MenuFrame | null, touch: boolean): void {
-    this.visible = m !== null;
+    this.visible = m !== null && !m.map;
     const key = JSON.stringify([m, touch]), hints = touch ? TOUCHES : KEYS;
-    if (!m || key === this.was) return;
+    if (!m || m.map || key === this.was) return;
     this.was = key;
     this.hint(hints);
     this.title.text = m.title; this.subtitle.text = m.subtitle ?? ''; this.title.x = this.subtitle.x = 16; this.subtitle.y = 54;

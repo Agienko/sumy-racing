@@ -73,7 +73,7 @@ const roads = new Roads(sumy), hill = new Terrain(sumy.terrain);
     let hit = sumy.water.some((w) => inside(s.x, s.z, w.pts) && hill.height(s.x, s.z) < w.y + 0.5); const f = { x: Math.sin(s.yaw), z: Math.cos(s.yaw) }, y = hill.height(s.x, s.z), cx = Math.floor(s.x / cell), cz = Math.floor(s.z / cell);
     for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) for (const o of near.get(`${cx + a},${cz + b}`) ?? []) {
       if (o.length === 2) { const u = (o[0] - s.x) * f.x + (o[1] - s.z) * f.z, w = Math.abs(-(o[0] - s.x) * f.z + (o[1] - s.z) * f.x); if (Math.abs(u) < 2.2 && w < 1.05) hit = true; continue; }
-      const [ax, az, bx, bz, lo] = o, ex = bx - ax, ez = bz - az, t = Math.min(1, Math.max(0, ((s.x - ax) * ex + (s.z - az) * ez) / (ex * ex + ez * ez || 1))); if (lo < y + 2 && Math.hypot(ax + ex * t - s.x, az + ez * t - s.z) < 1.2) hit = true;
+      const [ax, az, bx, bz, lo, top] = o, ex = bx - ax, ez = bz - az, t = Math.min(1, Math.max(0, ((s.x - ax) * ex + (s.z - az) * ez) / (ex * ex + ez * ez || 1))); if (lo < y + 2 && top > y && Math.hypot(ax + ex * t - s.x, az + ez * t - s.z) < 1.2) hit = true;
     }
     if (hit) { bad++; if (bad < 30) where += ` ${s.x.toFixed(0)},${s.z.toFixed(0)}`; }
   }
@@ -110,8 +110,13 @@ for (const d of (sumy.terrain.decks ?? []).filter((q) => (roads.nearest((q.a[0] 
   const t = run(40, () => { const { p, q } = car.pose(), f = rotate(q, { x: 0, y: 0, z: 1 }), g = roads.lane(p.x + f.x * 13, p.z + f.z * 13, f.x, f.z)!, a = Math.atan2(g.x - p.x, g.z - p.z) - Math.atan2(f.x, f.z); return { throttle: car.speed < 13 ? 0.8 : 0, steer: Math.max(-1, Math.min(1, Math.atan2(Math.sin(a), Math.cos(a)) * 2.6)) }; }, () => { const p = car.pose().p, h = p.y - hill.height(p.x, p.z); low = Math.min(low, h); hop = Math.max(hop, h); up = Math.min(up, upY()); return along() > l + 3; });
   check(`міст ${l.toFixed(0)} м, ${name}`, along() > l + 2 && low > 0.35 && hop < 1.1 && up > 0.93, `${t.toFixed(1)} с, над дорогою ${low.toFixed(2)}..${hop.toFixed(2)} м, up ${up.toFixed(2)}`);
 }
+{ // з дна водойми не можна заїхати під землю: місця й напрямки, де машина колись провалювалась
+  const spots = [[724, -1007, 744, -976], [582, -887, 613, -895], [560, -889, 618, -890], [93, -758, 105, -789], [181, -922, 145, -895], [788, -763, 811, -761], [94, -761, 155, -782], [193, -908, 181, -941], [93, -756, 103, -732], [670, -1004, 657, -944], [179, -925, 156, -892], [799, -771, 762, -763], [561, -886, 573, -876], [596, -904, 547, -870], [705, -1019, 670, -1024], [89, -764, 131, -736], [631, -943, 638, -983], [170, -926, 155, -890]];
+  let low = 9, bad = ''; for (const [x, z, tx, tz] of spots) { const yaw = Math.atan2(tx - x, tz - z), { car, run } = await setup(sumy, x, z, yaw); car.body.setLinvel({ x: Math.sin(yaw) * 12, y: 0, z: Math.cos(yaw) * 12 }, true); let m = 9; run(4, { throttle: 1 }, () => { const p = car.pose().p; m = Math.min(m, p.y - hill.ground(p.x, p.z)); return m < -4; }); low = Math.min(low, m); if (m < -2) bad += ` ${x},${z}`; }
+  check('з води не провалюється під землю', !bad, `${spots.length} заїздів, найнижче ${low.toFixed(2)} м від рельєфу${bad && ', провалилось:' + bad}`);
+}
 { // огорожа вздовж Псла: зі 110 км/год у річку не вилетіти, і в ряду немає дірок
-  const clean = { ...sumy, trees: [], lamps: [], benches: [], signals: [], bollards: [] }, wet = (x: number, z: number) => sumy.water.some((w) => inside(x, z, w.pts)), fence = sumy.tiles.flatMap(([i, j]) => tileData(`${i}_${j}`).rails).filter((r) => r[5] - r[4] > 1.9 && Math.hypot(r[2] - r[0], r[3] - r[1]) > 0.5);
+  const clean = { ...sumy, trees: [], lamps: [], benches: [], signals: [], bollards: [] }, wet = (x: number, z: number) => sumy.water.some((w) => inside(x, z, w.pts)), fence = sumy.tiles.flatMap(([i, j]) => tileData(`${i}_${j}`).rails).filter((r) => r[5] - r[4] > 1.9 && Math.hypot(r[2] - r[0], r[3] - r[1]) > 0.5 && [0, 1, 2, 3, 4, 5, 6, 7].some((k) => [3, 8, 14].some((d) => wet((r[0] + r[2]) / 2 + d * Math.cos(k * 0.785), (r[1] + r[3]) / 2 + d * Math.sin(k * 0.785)))));
   let n = 0, bad = '', gaps = 0; for (const r of fence) if (fence.filter((o) => o !== r && [[r[2], r[3]]].some(([x, z]) => Math.hypot(o[0] - x, o[1] - z) < 0.6)).length === 0) gaps++;
   for (let k = 5; k < fence.length; k += 9) {
     const [ax, az, bx, bz, lo] = fence[k], l = Math.hypot(bx - ax, bz - az), mx = (ax + bx) / 2, mz = (az + bz) / 2; let nx = -(bz - az) / l, nz = (bx - ax) / l; if (wet(mx + nx * 3, mz + nz * 3)) { nx = -nx; nz = -nz; } if (wet(mx + nx * 9, mz + nz * 9) || !wet(mx - nx * 3, mz - nz * 3) || hill.height(mx, mz) > lo + 3 || hill.height(mx + nx * 9, mz + nz * 9) > lo + 7) continue;   // під мостом «земля» означає полотно мосту, туди машину не поставити
@@ -124,6 +129,21 @@ for (const [name, k] of [['з площі у двір', 1], ['з двору на 
   const [ux, uz] = [0.481 * k, -0.877 * k], mx = -6.3, mz = -66.4, { ph, car, run, upY } = await setup(sumy, mx - ux * 14, mz - uz * 14, Math.atan2(ux, uz)); for (const q of keysAround(sumy, mx, mz, 60)) if (!keysAround(sumy, mx - ux * 14, mz - uz * 14, 60).includes(q)) build(ph, q);
   const dmg = new Damage(new Debris(ph)); let off = 0; const t = run(8, () => ({ throttle: car.speed < 8 ? 0.6 : 0 }), () => { const p = car.pose().p; off = Math.max(off, Math.abs((p.x - mx) * uz - (p.z - mz) * ux)); dmg.apply(car.touches(), car.pose(), car.body); return (p.x - mx) * ux + (p.z - mz) * uz > 11; });
   check(`арка податкової ${name}`, t < 7.9 && dmg.health === 1 && off < 1 && upY() > 0.95, `${t.toFixed(1)} с, убік ${off.toFixed(2)} м, стан ${dmg.health}`);
+}
+{ // підземний перехід: з'їхати кожними сходами, проїхати під дорогою й виїхати іншими, без вм'ятин
+  const W = [166.9, -59.9], H = [202.4, -39.4], B = [168, 19.6], out: Record<string, number[]> = { парк: [154, -41], алея: [178.5, -77.5], північ: [212.8, -58], острів: [198.2, -20.8], південь: [170.5, 40], міст: [187, 25.4] }, h2 = [205, -33.4];
+  const routes: [string, string, number[][]][] = [['парк', 'північ', [W, H]], ['північ', 'південь', [H, B]], ['південь', 'алея', [B, H, W]], ['алея', 'острів', [W, H, h2]], ['міст', 'парк', [B, H, W]], ['острів', 'алея', [h2, H, W]], ['парк', 'міст', [W, H, B]]];
+  const cars = { ...sumy, benches: [] };
+  for (const [from, to, mid] of routes) {
+    const way = [out[from], ...mid, out[to]], [a, b] = way, { ph, car, run, upY } = await setup(cars, a[0], a[1], Math.atan2(b[0] - a[0], b[1] - a[1])), dmg = new Damage(new Debris(ph)); const early = (i: number) => { const p = way[i - 1], q = way[i], r = way[i + 1]; if (!r) return 2.5; const e = Math.atan2(r[0] - q[0], r[1] - q[1]) - Math.atan2(q[0] - p[0], q[1] - p[1]); return Math.min(7, Math.max(2, 4.8 * Math.abs(Math.tan(Math.atan2(Math.sin(e), Math.cos(e)) / 2)))); };   // за скільки до кута починати поворот радіусом 4,8 м
+    let k = 1, deep = 0, up = 1, low = 9;
+    const t = run(75, () => {
+      const { p, q } = car.pose(), f = rotate(q, { x: 0, y: 0, z: 1 }), g = way[k], d = Math.hypot(g[0] - p.x, g[1] - p.z); if (d < early(k) && k < way.length) k++;
+      const n = way[Math.min(k, way.length - 1)], e0 = Math.atan2(n[0] - p.x, n[1] - p.z) - Math.atan2(f.x, f.z), e = Math.atan2(Math.sin(e0), Math.cos(e0)), slow = Math.abs(e) > 0.35 || d < 9 ? 2.2 : 6;
+      return { throttle: car.speed < slow ? 0.55 : car.speed > slow + 1 ? -0.5 : 0, steer: Math.max(-1, Math.min(1, e * 2.6)) };
+    }, () => { const p = car.pose().p; deep = Math.max(deep, hill.ground(p.x, p.z) - p.y); up = Math.min(up, upY()); low = Math.min(low, p.y - hill.height(p.x, p.z, p.y)); dmg.apply(car.touches(), car.pose(), car.body); return k === way.length; });
+    const p = car.pose().p; check(`підземний перехід, ${from} -> ${to}`, k === way.length && deep > 2 && up > 0.9 && low > 0.2 && dmg.health > 0.97, `${t.toFixed(1)} с, глибина ${deep.toFixed(1)} м, up ${up.toFixed(2)}, найнижче ${low.toFixed(2)} м, стан ${dmg.health.toFixed(2)}, кінець ${p.x.toFixed(0)},${p.z.toFixed(0)} точка ${k}/${way.length}`);
+  }
 }
 check('назви вулиць', roads.nearest(0, -35, true)?.street.name === 'Покровська площа' && roads.nearest(-160, 20, true)?.street.name === 'Петропавлівська вулиця', `${roads.nearest(0, -35, true)?.street.name}; ${roads.nearest(-160, 20, true)?.street.name}`);
 { // круг площею: сам їде 60 с і тримається дороги

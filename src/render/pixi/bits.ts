@@ -65,6 +65,7 @@ export const wetBit: ShaderBit = {
   gpu: {
     fragment: {
       material: /* wgsl */ `
+  var rip = vec3<f32>(0.0);   // хвилі: заповнює poolBit фонтана
   let slopeN = normalize(input.vNormal);   // нахил дороги: на схилі вода стікає, калюж менше
   let puddle = smoothstep(0.50, 0.60, samplePuddles(input.vPosition.xz / 13.0).r * 0.75 + samplePuddles(input.vPosition.zx / 47.0).r * 0.25 + material.puddleBias - 0.16 * smoothstep(0.02, 0.08, length(slopeN.xz))) * material.wetness;
   normal = normalize(mix(normal, slopeN, puddle * 0.97));
@@ -73,7 +74,7 @@ export const wetBit: ShaderBit = {
 `,
       lobePostLighting: /* wgsl */ `{
     // відбитий промінь від справжнього схилу: беремо точку за 25 м на ньому й шукаємо, де вона в дзеркалі
-    let hitP = input.vPosition + reflect(-viewDir, slopeN) * 25.0;
+    let hitP = input.vPosition + reflect(-viewDir, normalize(slopeN + rip)) * 25.0;
     let mc = camera.uViewProjectionMatrix * vec4<f32>(hitP - 2.0 * (dot(material.mirrorPlane.xyz, hitP) + material.mirrorPlane.w) * material.mirrorPlane.xyz, 1.0);
     let muv = mc.xy / max(mc.w, 0.1) * 0.5 + 0.5 + (normal - slopeN).xz * vec2<f32>(0.05, 0.10) * (1.0 - puddle * 0.7);
     let blur = mix(0.055, 0.0025, puddle);
@@ -91,6 +92,7 @@ export const wetBit: ShaderBit = {
   gl: {
     fragment: {
       material: /* glsl */ `
+  vec3 rip = vec3(0.0);
   vec3 slopeN = normalize(vNormal);   // нахил дороги: на схилі вода стікає, калюж менше
   float puddle = smoothstep(0.50, 0.60, samplePuddles(vPosition.xz / 13.0).r * 0.75 + samplePuddles(vPosition.zx / 47.0).r * 0.25 + material.puddleBias - 0.16 * smoothstep(0.02, 0.08, length(slopeN.xz))) * material.wetness;
   normal = normalize(mix(normal, slopeN, puddle * 0.97));
@@ -98,7 +100,7 @@ export const wetBit: ShaderBit = {
   albedo *= mix(0.86, 0.5, puddle);
 `,
       lobePostLighting: /* glsl */ `{
-    vec3 hitP = vPosition + reflect(-viewDir, slopeN) * 25.0;
+    vec3 hitP = vPosition + reflect(-viewDir, normalize(slopeN + rip)) * 25.0;
     vec4 mc = uViewProjectionMatrix * vec4(hitP - 2.0 * (dot(material.mirrorPlane.xyz, hitP) + material.mirrorPlane.w) * material.mirrorPlane.xyz, 1.0);
     vec2 muv = mc.xy / max(mc.w, 0.1) * 0.5 + 0.5 + (normal - slopeN).xz * vec2(0.05, 0.10) * (1.0 - puddle * 0.7);
     float blur = mix(0.055, 0.0025, puddle);
@@ -123,9 +125,12 @@ export const wetBit: ShaderBit = {
 const probeCode = (v: string, sample: string, height: string, kind: string, fv: string, vec3: string) => ({
   lobePreLighting: `
   ${fv} probeV = ${sample}((${v}vPosition.xz - material.probeBox.xy) * material.probeBox.zw);
-  ${kind} above = ${v}vPosition.y - material.reliefBox.x - ${height}((${v}vPosition.xz - material.probeBox.xy) * material.probeBox.zw).r * material.reliefBox.y;
-  ${kind} sunV = mix(material.sunVis, probeV.a, material.probeSun);
-  ambient += probeV.rgb * probeV.rgb * albedo * material.probeScale * exp(-max(above - 3.0, 0.0) * 0.22);
+  ${fv} reliefV = ${height}((${v}vPosition.xz - material.probeBox.xy) * material.probeBox.zw);
+  ${kind} above = ${v}vPosition.y - material.reliefBox.x - reliefV.r * material.reliefBox.y;
+  ${kind} cave = smoothstep(0.4, 0.6, reliefV.g) * (1.0 - smoothstep(-2.2, -0.9, above));   // у підземному переході немає ні неба, ні сонця, лише лампи
+  ${kind} sunV = mix(material.sunVis, probeV.a, material.probeSun) * (1.0 - cave);
+  ambient *= 1.0 - 0.8 * cave;
+  ambient += mix(probeV.rgb * probeV.rgb * material.probeScale * exp(-max(above - 3.0, 0.0) * 0.22), ${vec3}(0.62, 0.50, 0.36), cave) * albedo;
 `,
   lobePerLight: `if (light.${v ? 'kind' : 'type'} == LIGHT_DIRECTIONAL) { directLight -= (diffuseWeight * albedoOverPI + specular) * radiance * nDotL * shadow * (1.0 - sunV); }`,
   lobePostLighting: `{
@@ -143,7 +148,7 @@ export const probeBit: ShaderBit = {
 
 /**
  * Машини потоку: один матеріал на всі. Зону (фарба, скло, фари, ліхтарі) задає UV.x, порядок ZONES у tools/blender/traffic.py.
- * instance.paint = колір, instance.lamps = гальма, лівий і правий поворотник.
+ * instance.paint = колір, instance.lamps = гальма, лівий і правий поворотник, w = 1: стоїть без водія, вогні погашені.
  */
 const trafficCode = (uv: string, v3: string, let_: string) => `{
     ${let_ === 'let' ? 'let' : 'int'} zone = ${let_ === 'let' ? 'i32' : 'int'}(${uv}.x * 16.0);
@@ -151,10 +156,11 @@ const trafficCode = (uv: string, v3: string, let_: string) => `{
     else if (zone == 1) { albedo = ${v3}(0.012, 0.016, 0.018); roughness = 0.05; }
     else if (zone == 2) { albedo = ${v3}(0.014); roughness = 0.75; }
     else if (zone == 3) { albedo = ${v3}(0.30, 0.31, 0.33); metallic = 0.8; roughness = 0.35; }
-    else if (zone == 4) { albedo = ${v3}(0.8); roughness = 0.15; emissive += ${v3}(3.4, 2.75, 1.75); }
-    else if (zone == 5) { albedo = ${v3}(0.20, 0.004, 0.003); roughness = 0.2; emissive += ${v3}(1.0, 0.02, 0.01) * mix(0.35, 3.6, instance.lamps.x); }
+    else if (zone == 4) { albedo = ${v3}(0.8); roughness = 0.15; emissive += ${v3}(3.4, 2.75, 1.75) * (1.0 - instance.lamps.w); }
+    else if (zone == 5) { albedo = ${v3}(0.20, 0.004, 0.003); roughness = 0.2; emissive += ${v3}(1.0, 0.02, 0.01) * mix(0.35, 3.6, instance.lamps.x) * (1.0 - instance.lamps.w); }
     else if (zone == 6 || zone == 7) { albedo = ${v3}(0.42, 0.11, 0.005); roughness = 0.2; emissive += ${v3}(4.2, 1.35, 0.06) * (zone == 6 ? instance.lamps.y : instance.lamps.z); }
     else if (zone == 8) { albedo = ${v3}(0.7); roughness = 0.5; }
+    else if (zone == 10) { albedo = ${v3}(0.74, 0.73, 0.68); roughness = 0.35; }
     else { albedo = ${v3}(0.6); metallic = 0.95; roughness = 0.15; }
   }`;
 export const trafficBit: ShaderBit = {
@@ -167,10 +173,11 @@ export const trafficBit: ShaderBit = {
 /**
  * Перехожі: кісток немає, суглоби згинає вершинний шейдер. UV.x = зона кольору, UV.y = частина тіла (порядок у tools/blender/people.py).
  * instance.anim = фаза кроку, розмах, стрибок, присідання. instance.top і bottom = кольори; top.w: рюкзак; bottom.w: волосся.
+ * armL, armR = де долоня (w = 1: рука тягнеться туди). act = сидить, кивок, нахил уперед, зсув убік.
  * Кут > 0 несе звислу кінцівку вперед (+z).
  */
 const poseCode = (gpu: boolean) => {
-  const f = gpu ? 'let' : 'float', int = gpu ? 'let' : 'int', cast = gpu ? 'i32' : 'int', v3 = gpu ? 'vec3<f32>' : 'vec3', vec = gpu ? 'var' : 'vec3', pick = (c: string, a: string, b: string) => (gpu ? `select(${b}, ${a}, ${c})` : `(${c} ? ${a} : ${b})`);
+  const f = gpu ? 'let' : 'float', int = gpu ? 'let' : 'int', cast = gpu ? 'i32' : 'int', v3 = gpu ? 'vec3<f32>' : 'vec3', vec = gpu ? 'var' : 'vec3', v3l = gpu ? 'let' : 'vec3', v = gpu ? 'let' : 'vec4', pick = (c: string, a: string, b: string) => (gpu ? `select(${b}, ${a}, ${c})` : `(${c} ? ${a} : ${b})`);
   // поворот навколо осі x у суглобі на висоті y, зсув z
   const bend = (angle: string, y: string) => `{ ${f} c = cos(${angle}); ${f} s = sin(${angle}); ${f} h = p.y - ${y}; p = ${v3}(p.x, ${y} + h * c + p.z * s, p.z * c - h * s); n = ${v3}(n.x, n.y * c + n.z * s, n.z * c - n.y * s); }`;
   return `{
@@ -179,16 +186,18 @@ const poseCode = (gpu: boolean) => {
     ${f} amp = instance.anim.y; ${f} leap = instance.anim.z; ${f} crouch = instance.anim.w;
     ${f} left = ${pick('part == 1 || part == 3', '1.0', '-1.0')};
     ${f} ph = instance.anim.x + ${pick('left > 0.0', '0.0', '3.14159265')};
+    ${f} seat = instance.act.x * 1.35;
     ${f} hipSwing = 0.42 * amp * sin(ph); ${f} fold = crouch * 0.85;
-    ${f} low = 0.92 * (1.0 - cos(0.42 * amp * sin(instance.anim.x))) + 0.83 * (1.0 - cos(fold));
+    ${f} low = 0.92 * (1.0 - cos(0.42 * amp * sin(instance.anim.x))) + 0.83 * (1.0 - cos(fold)) + 0.43 * (1.0 - cos(seat));
     if (part == 1 || part == 2) {
       ${f} knee = (0.06 * amp + 0.95 * amp * max(0.0, cos(ph + 0.3))) * (1.0 - leap) + 2.0 * fold + leap * ${pick('left > 0.0', '0.35', '1.05')};
-      ${f} k = -knee * (1.0 - smoothstep(0.42, 0.55, p.y));
+      ${f} k = -(knee + seat) * (1.0 - smoothstep(0.42, 0.55, p.y));
       ${f} foot = (knee * 0.45 - fold * 0.9 - hipSwing * 0.55) * (1.0 - smoothstep(0.07, 0.12, p.y));
       ${bend('foot', '0.09')}
       ${bend('k', '0.49')}
-      ${f} h = (hipSwing * (1.0 - leap) + fold + leap * ${pick('left > 0.0', '0.75', '-0.35')}) * (1.0 - smoothstep(0.80, 0.98, p.y));
+      ${f} h = (hipSwing * (1.0 - leap) + fold + leap * ${pick('left > 0.0', '0.75', '-0.35')} + seat) * (1.0 - smoothstep(0.80, 0.98, p.y));
       ${bend('h', '0.92')}
+      p.x += left * max(0.0, p.z) * 0.42 * instance.act.x;   // сидячи розводить коліна
     } else if (part == 5) {   // спідниця йде за стегнами й розширюється на кроці
       ${f} k = 1.0 - smoothstep(0.70, 0.98, p.y); ${f} side = clamp(p.x * 4.0, -1.0, 1.0);
       ${f} h = (0.30 * amp * sin(instance.anim.x) * side * (1.0 - leap) + fold * 0.8 + leap * 0.35 * side) * k;
@@ -204,16 +213,30 @@ const poseCode = (gpu: boolean) => {
         ${f} up = left * leap * 1.35 * w; ${f} c = cos(up); ${f} s = sin(up); ${f} x = p.x - left * 0.18; ${f} y = p.y - 1.40;   // руки в боки
         p = ${v3}(left * 0.18 + x * c - y * s, 1.40 + x * s + y * c, p.z); n = ${v3}(n.x * c - n.y * s, n.x * s + n.y * c, n.z);
       }
-      ${f} lean = -(0.03 * amp + 0.55 * crouch + 0.12 * leap) * smoothstep(0.86, 1.05, p.y);
+      ${v} grip = ${pick('part == 3', 'instance.armL', 'instance.armR')};
+      if ((part == 3 || part == 4) && grip.w > 0.5) {   // долоня в заданій точці: лікоть знаходимо з двох довжин
+        ${v3l} S = ${v3}(left * 0.18, 1.40, 0.0); ${v3l} E0 = ${v3}(left * 0.229, 1.13, 0.003); ${v3l} H0 = ${v3}(left * 0.236, 0.82, -0.008);
+        ${f} a1 = distance(S, E0); ${f} a2 = distance(E0, H0); ${v3l} D = grip.xyz + ${v3}(0.0, low, 0.0) - S; ${f} d = clamp(length(D), 0.12, a1 + a2 - 0.004); ${v3l} u = normalize(D);
+        ${v3l} hint = ${v3}(left * 0.55, -1.0, -0.35); ${v3l} v = normalize(hint - u * dot(hint, u)); ${f} along = (a1 * a1 - a2 * a2 + d * d) / (2.0 * d);
+        ${v3l} E = S + u * along + v * sqrt(max(0.0, a1 * a1 - along * along)); ${v3l} H = S + u * d;
+        ${v3l} r1 = normalize(E0 - S); ${v3l} r2 = normalize(H0 - E0); ${v3l} b1 = normalize(E - S); ${v3l} b2 = normalize(H - E);
+        ${v3l} c1 = cross(r1, b1); ${v3l} c2 = cross(r2, b2); ${f} k1 = dot(r1, b1); ${f} k2 = dot(r2, b2); ${v3l} o = position.xyz - S; ${v3l} q = position.xyz - E0;
+        ${v3l} upper = S + o * k1 + cross(c1, o) + c1 * dot(c1, o) / max(0.05, 1.0 + k1); ${v3l} fore = E + q * k2 + cross(c2, q) + c2 * dot(c2, q) / max(0.05, 1.0 + k2);
+        ${v3l} n1 = normal * k1 + cross(c1, normal) + c1 * dot(c1, normal) / max(0.05, 1.0 + k1); ${v3l} n2 = normal * k2 + cross(c2, normal) + c2 * dot(c2, normal) / max(0.05, 1.0 + k2);
+        ${f} m = 1.0 - smoothstep(1.09, 1.17, position.y); ${f} w = 1.0 - smoothstep(1.36, 1.46, position.y) * 0.75;
+        p = mix(mix(position.xyz, upper, w), fore, m); n = normalize(mix(mix(normal, n1, w), n2, m));
+      }
+      if (part == 0) { ${f} nod = -instance.act.y * smoothstep(1.46, 1.58, p.y); ${bend('nod', '1.47')} }
+      ${f} lean = -(instance.act.z + 0.03 * amp + 0.55 * crouch + 0.12 * leap) * smoothstep(0.86, 1.05, p.y);
       ${bend('lean', '0.92')}
     }
-    p.y -= low;
+    p.x += instance.act.w * p.y; p.y -= low;
     ${gpu ? 'position = vec4<f32>(p, position.w)' : 'position = vec4(p, position.w)'}; normal = n;
   }`;
 };
 export const poseBit: ShaderBit = {
   name: 'sumyPose', level: 'shape',
-  bindings: { instance: { anim: 'vec4<f32>', top: 'vec4<f32>' } },
+  bindings: { instance: { anim: 'vec4<f32>', top: 'vec4<f32>', armL: 'vec4<f32>', armR: 'vec4<f32>', act: 'vec4<f32>' } },
   gpu: { vertex: { beforeTransform: poseCode(true) } },
   gl: { vertex: { beforeTransform: poseCode(false) } },
 };

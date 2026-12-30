@@ -64,3 +64,44 @@ export function glass(seed: number): Float32Array<ArrayBuffer> {
   for (let i = 0; i < 0.12 * RATE; i++) out[i] += (r() * 2 - 1) * 1.6 * Math.exp((-i / RATE) * 45);
   return level(out);
 }
+
+const pitchHz = (midi: number): number => 440 * 2 ** ((midi - 69) / 12);
+
+/** Щипок струни: шум ходить по колу завдовжки в один період і потроху глухне. bright 0..1 */
+export function pluck(midi: number, sec: number, bright: number, seed: number): Float32Array<ArrayBuffer> {
+  const r = dice(seed), out = new Float32Array(Math.round(sec * RATE)), period = RATE / pitchHz(midi) - 0.5, n = Math.floor(period), frac = period - n, ring = new Float32Array(n + 1); let soft = 0, was = 0;
+  for (let i = 0; i <= n; i++) ring[i] = soft += (r() * 2 - 1 - soft) * (0.12 + 0.88 * bright);
+  for (let i = 0, k = 0; i < out.length; i++) {
+    const a = ring[k], b = ring[(k + 1) % (n + 1)], v = b * (1 - frac) + a * frac, next = (v + was) * 0.5 * 0.9985; was = v;   // дробова частина періоду тримає стрій
+    ring[k] = next; k = (k + 1) % (n + 1); out[i] = a * Math.min(1, i / 40) * Math.min(1, (out.length - i) / 2000);
+  }
+  return level(out);
+}
+
+/** Електропіаніно: синус, який на початку дзвенить обертоном */
+export function chime(midi: number, sec: number): Float32Array<ArrayBuffer> {
+  const f = pitchHz(midi), out = new Float32Array(Math.round(sec * RATE));
+  for (let i = 0; i < out.length; i++) { const t = i / RATE, body = Math.sin(TAU * f * t + 1.5 * Math.exp(-2.6 * t) * Math.sin(TAU * f * t)), bell = 0.16 * Math.exp(-9 * t) * Math.sin(TAU * f * 7 * t); out[i] = (body + bell) * Math.exp(-1.3 * t) * Math.min(1, i / 90) * Math.min(1, (out.length - i) / 2000); }
+  return level(out);
+}
+
+/** Один удар по барабану чи тарілці */
+export function beat(kind: 'kick' | 'snare' | 'hat' | 'open' | 'crash' | 'ride' | 'tom' | 'floor' | 'stick', seed: number): Float32Array<ArrayBuffer> {
+  // секунди, тон: початкова й кінцева частота, згасання тону, гучність шуму, згасання шуму, металевий дзвін
+  const [sec, hi, lo, fall, hiss, dry, metal] = { kick: [0.4, 150, 48, 9, 0.12, 90, 0], snare: [0.3, 240, 182, 20, 0.75, 17, 0], hat: [0.09, 0, 0, 1, 0.8, 62, 0.5], open: [0.45, 0, 0, 1, 0.8, 9, 0.5], crash: [1.9, 0, 0, 1, 1, 2.6, 0.35], ride: [0.9, 0, 0, 1, 0.3, 7, 0.9], tom: [0.45, 210, 142, 9, 0.1, 40, 0], floor: [0.6, 140, 86, 7, 0.1, 35, 0], stick: [0.06, 1900, 1750, 85, 0.25, 120, 0] }[kind];
+  const r = dice(seed), out = new Float32Array(Math.round(sec * RATE)), tones = [3170, 4210, 5390, 6830, 8120, 9470]; let ph = 0, a = 0, b = 0;
+  for (let i = 0; i < out.length; i++) {
+    const t = i / RATE, w = r() * 2 - 1, high = w - a; a += (w - a) * 0.55; b += (high - b) * 0.8;   // для тарілок лишаємо верх
+    ph += (TAU * (lo + (hi - lo) * Math.exp(-28 * t))) / RATE;
+    let ring = 0; if (metal) for (const f of tones) ring += Math.sign(Math.sin(TAU * f * t)) / 6;
+    out[i] = ((hi ? Math.sin(ph) * Math.exp(-fall * t) : 0) + (hiss * (hi ? w : b) + metal * 0.5 * ring) * Math.exp(-dry * t)) * Math.min(1, i / 25) * Math.min(1, (out.length - i) / 400);
+  }
+  return level(out);
+}
+
+/** Плескіт у долоні */
+export function claps(seed: number): Float32Array<ArrayBuffer> {
+  const r = dice(seed), out = new Float32Array(Math.round(0.11 * RATE)); let low = 0, slow = 0;
+  for (let i = 0; i < out.length; i++) { const t = i / RATE, w = r() * 2 - 1; low += (w - low) * 0.3; slow += (low - slow) * 0.09; out[i] = (low - slow) * Math.exp(-52 * t) * Math.min(1, i / 20); }
+  return level(out);
+}

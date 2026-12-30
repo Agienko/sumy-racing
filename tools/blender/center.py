@@ -9,7 +9,7 @@ import numpy as np
 from mathutils import Vector
 from mathutils.geometry import tessellate_polygon
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'city'))
-import buildings, geo, props, textures
+import buildings, geo, props, street, sugarwater, textures, underpass
 from geo import Geo, Terrain, lin
 
 argv = sys.argv[sys.argv.index('--') + 1:]; BASE = argv[0] == 'base'; nums = [int(a) for a in argv if a.isdigit()]; SPP = nums[0] if nums else 64
@@ -94,8 +94,13 @@ def ground_of(tile, gl):
         v, t = pick(*tris_of(d['under']), tile)
         if len(t): z = np.minimum(LAND.at(v[:, 0], v[:, 1]), deckZ(d, v[:, 0], v[:, 1]) - .9); layer(ground.setdefault('walk', Geo()), v, t, z, np.tile((0, 0, 1.), (len(v), 1)), .25, gl, (.45, .43, .4)); hard(np.c_[v, z], ccw(v, t))
         o = d['outline']; T = lambda p: (p[0] - d['a'][0]) * d['u'][0] + (p[1] - d['a'][1]) * d['u'][1]; conc = lin('#a19e96'); steel = lin('#55605c'); Z = lambda p: float(deckZ(d, *p)); th = .55 if d['foot'] else .95
+        sides = [[]]
         for a0, b0 in zip(o, o[1:] + o[:1]):
-            if max(T(a0), T(b0)) < 1.2 or min(T(a0), T(b0)) > d['L'] - 1.2 or math.dist(a0, b0) < .05 or abs(T(a0) - T(b0)) < .7 * math.dist(a0, b0): continue   # поперек моста поручнів немає
+            if math.dist(a0, b0) < .05: continue
+            if max(T(a0), T(b0)) < 1.2 or min(T(a0), T(b0)) > d['L'] - 1.2 or abs(T(a0) - T(b0)) < .7 * math.dist(a0, b0): sides.append([])   # поперек моста поручнів немає
+            else: sides[-1].append((a0, b0))
+        if len(sides) > 1: sides[0] = sides.pop() + sides[0]   # контур замкнений: початок і кінець списку можуть бути одним боком
+        for a0, b0 in [e for q in sides if sum(math.dist(*e) for e in q) > 4 for e in q]:   # коротший шматок = заокруглений кут контуру, а не бік моста
             n = max(1, round(math.dist(a0, b0) / 2.5)); P = [tuple(a0[k] + (b0[k] - a0[k]) * i / n for k in (0, 1)) for i in range(n + 1)]
             for a, b in zip(P, P[1:]):
                 if tileOf((a[0] + b[0]) / 2, (a[1] + b[1]) / 2) != tile: continue
@@ -122,6 +127,17 @@ def ground_of(tile, gl):
             for h in (.72, 1.08): beam(K, (*a, za + h), (*b, zb + h), .035 if h > 1 else .022, .035 if h > 1 else .022, steel, one)
             props.box(K, (*a, za + .8), (.035, .035, .32), steel, A, one); m = ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2); top = max(max(za, zb) + 1.5, max(H((m[0] + n[0] * s, m[1] + n[1] * s)) for s in range(-70, 71, 10)) + 1.8)   # з насипу машина летить над поруччям, тому невидима стінка сягає верху схилу за 14 м
             rails.append([*X(a), *X(b), round(min(za, zb) - .5, 2), round(min(top, float(deckZ(d, *m)) - .4) if d else top, 2)])
+    rail = lambda a, b, lo, hi: rails.append([*X(a), *X(b), round(lo, 2), round(hi, 2)]); mine = lambda p: tileOf(*p) == tile
+    for line in D['fences']: street.fence(K, line, one, HD, mine, rail)
+    for r in D['terraces']:
+        if mine(r[0]): street.terrace(K, r, one, lambda p: H(p) + HIGH, rail)
+    if (w := D.get('splash')) and mine(w['at']): sugarwater.slab(ground, w, H(w['at']) + HIGH, one)
+    for s in D['solids']:
+        c = tuple(sum(p[i] for p in s['pts']) / len(s['pts']) for i in (0, 1))
+        if not mine(c): continue
+        z = H(c)
+        for a, b in zip(s['pts'], s['pts'][1:] + s['pts'][:1]): rail(a, b, z - 1, z + s['height'])
+        if s['kind'] == 'boulder': street.boulder(K, c, z + HIGH, max(math.dist(p, c) for p in s['pts']), s['height'], one)
     return ground, solid, rails, kerbs
 def beam(G, a, b, w, h, col, one):
     """Брус між двома точками, верх іде за схилом"""
@@ -172,19 +188,25 @@ def mesh(name, v, f, uv, mats, mi=None):
     if uv is not None: me.uv_layers.new(name='light').data.foreach_set('uv', np.asarray(uv, np.float32).ravel())
     if mi is not None: me.polygons.foreach_set('material_index', mi)
     o = bpy.data.objects.new(name, me); scene.collection.objects.link(o); return o
-def grid(rect, low):
-    """Трикутники рельєфу в межах rect"""
+def grid(rect, low, pits=False):
+    """Трикутники рельєфу в межах rect. pits: з отворами над сходами підземного переходу"""
     ix, iy = np.meshgrid(LAND.x0 + np.arange(LAND.w) * LAND.step, LAND.y0 + np.arange(LAND.h) * LAND.step); gx, gy = np.clip(ix.ravel(), rect[0], rect[2]), np.clip(iy.ravel(), rect[1], rect[3]); k = np.arange(LAND.w * LAND.h).reshape(LAND.h, LAND.w)
-    t = np.concatenate([np.stack([k[:-1, :-1], k[:-1, 1:], k[1:, 1:]], -1).reshape(-1, 3), np.stack([k[:-1, :-1], k[1:, 1:], k[1:, :-1]], -1).reshape(-1, 3)]); ar = (gx[t[:, 1]] - gx[t[:, 0]]) * (gy[t[:, 2]] - gy[t[:, 0]]) - (gy[t[:, 1]] - gy[t[:, 0]]) * (gx[t[:, 2]] - gx[t[:, 0]]); t = t[np.abs(ar) > .01]; u, inv = np.unique(t, return_inverse=True)
-    return np.c_[gx[u], gy[u], LAND.at(gx[u], gy[u]) + low], inv.reshape(-1, 3)
+    t = np.concatenate([np.stack([k[:-1, :-1], k[:-1, 1:], k[1:, 1:]], -1).reshape(-1, 3), np.stack([k[:-1, :-1], k[1:, 1:], k[1:, :-1]], -1).reshape(-1, 3)]); ar = (gx[t[:, 1]] - gx[t[:, 0]]) * (gy[t[:, 2]] - gy[t[:, 0]]) - (gy[t[:, 1]] - gy[t[:, 0]]) * (gx[t[:, 2]] - gx[t[:, 0]]); ok = np.abs(ar) > .01; U = D.get('underpass') if pits else None
+    if U:
+        c = np.array(U['cells']); cx, cy = LAND.x0 + (c % (LAND.w - 1) + .5) * LAND.step, LAND.y0 + (c // (LAND.w - 1) + .5) * LAND.step; U = U if ((cx > rect[0]) & (cx < rect[2]) & (cy > rect[1]) & (cy < rect[3])).all() else None
+    if U: first = t[:, 0]; ok &= ~np.isin((first // LAND.w) * (LAND.w - 1) + first % LAND.w, c)   # перша вершина трикутника = південно-західний кут його клітинки
+    t = t[ok]; u, inv = np.unique(t, return_inverse=True); v, f = np.c_[gx[u], gy[u], LAND.at(gx[u], gy[u]) + low], inv.reshape(-1, 3)
+    if U: p, q = tris_of(U['land']); f = np.r_[f, ccw(p, q) + len(v)]; v = np.r_[v, np.c_[p, LAND.at(p[:, 0], p[:, 1]) + low]]
+    return v, f
 def proxy_mesh(proxy, uv):
     v, f, l = [], [], []
     for q in proxy:
-        if len(q) == 5: a, b, z0, z1, r = q; n = len(v); v += [(*a, z0), (*b, z0), (*b, z1), (*a, z1)]; f.append((n, n + 1, n + 2, n + 3)); l += [uv(r, *t) for t in ((0, 0), (1, 0), (1, 1), (0, 1))]
+        if q[0] == 'face': n = len(v); v += [tuple(p) for p in q[1]]; f.append(tuple(range(n, n + len(q[1])))); l += [uv(*t) for t in q[2]]
+        elif len(q) == 5: a, b, z0, z1, r = q; n = len(v); v += [(*a, z0), (*b, z0), (*b, z1), (*a, z1)]; f.append((n, n + 1, n + 2, n + 3)); l += [uv(r, *t) for t in ((0, 0), (1, 0), (1, 1), (0, 1))]
         else:
-            tr, r, (x0, y0, w, h) = q
+            tr, r, (x0, y0, w, h) = q[:3]; up = len(q) < 4   # 'down' = грань дивиться вниз, наприклад підшивка козирка
             for t in tr:
-                if (t[1][0] - t[0][0]) * (t[2][1] - t[0][1]) - (t[1][1] - t[0][1]) * (t[2][0] - t[0][0]) < 0: t = (t[0], t[2], t[1])
+                if up and (t[1][0] - t[0][0]) * (t[2][1] - t[0][1]) - (t[1][1] - t[0][1]) * (t[2][0] - t[0][0]) < 0: t = (t[0], t[2], t[1])
                 n = len(v); v += [tuple(p) for p in t]; f.append((n, n + 1, n + 2)); l += [uv(r, (p[0] - x0) / w, (p[1] - y0) / h) for p in t]
     return v, f, l
 def shade(kind, sd):   # крона для тіней: непрозорі пучки листя з просвітами
@@ -239,7 +261,7 @@ def deck_faces(uv):
     return v, f, l
 def target_mesh(rect, uv, proxy, atlasuv):
     """Ціль запікання: земля rect, палуби мостів, будинки"""
-    v, t = grid(rect, .06); l = uv(v[t.ravel(), :2]); v, f, l = v.tolist(), t.tolist(), l.tolist()
+    v, t = grid(rect, .06, True); l = uv(v[t.ravel(), :2]); v, f, l = v.tolist(), t.tolist(), l.tolist()
     inr = lambda q: any(rect[0] < p[0] < rect[2] and rect[1] < p[1] < rect[3] for p in q)
     dv, df, dl = deck_faces(uv)
     for i, q in enumerate(df):
@@ -295,10 +317,11 @@ if BASE:
     T = {f'{n}_{k}': f for n, fn, sd in (('broad0', props.broad, 1), ('broad1', props.broad, 2), ('spruce', props.spruce, 3)) for k, f in ((k, fn(sd, k)) for k in range(3))}; geo.write_glb(os.path.join(OUT, 'props.glb'), {**T, **props.props()}, light=False)
     # дані для гри
     place = lambda a: [[*X((t['x'], t['y'])), t['scale'], t['turn'], {'spruce': 2}.get(t['kind'], i % 2)] for i, t in enumerate(a)]; TD = D['terrain']; inplay = lambda p: play[0] < p[0] < play[2] and play[1] < p[1] < play[3]
-    sp = TD['special']; level = dict(attribution=D['attribution'] + ' · рельєф: Copernicus DEM, © DLR, © Airbus', title=D['title'], terrain=dict(x0=TD['x0'], z0=-(TD['y0'] + (TD['h'] - 1) * TD['step']), step=TD['step'], w=TD['w'], h=TD['h'], y=[round(float(v), 2) for v in LAND.z[::-1].ravel()], decks=[dict(a=[*X(d['a']), d['ha']], b=[*X(d['b']), d['hb']], pts=[X(p) for p in d['outline']]) for d in D['decks']]),
-        special=sorted((TD['h'] - 2 - c // (TD['w'] - 1)) * (TD['w'] - 1) + c % (TD['w'] - 1) for c in sp), play=[play[0], -play[3], play[2], -play[1]], view=[VX0, -VY1, VX1, -VY0], cell=buildings.CELL, tile=TS, tiles=[], high=HIGH,
+    sp = TD['special']; level = dict(attribution=D['attribution'] + ' · рельєф: Copernicus DEM, © DLR, © Airbus', title=D['title'], terrain=dict(x0=TD['x0'], z0=-(TD['y0'] + (TD['h'] - 1) * TD['step']), step=TD['step'], w=TD['w'], h=TD['h'], y=[round(float(v), 2) for v in LAND.z[::-1].ravel()], decks=[dict(a=[*X(d['a']), d['ha']], b=[*X(d['b']), d['hb']], pts=[X(p) for p in d['outline']]) for d in D['decks']], under=[dict(open=u['open'], pts=[[*X(p), round(p[2], 3)] for p in u['pts']]) for u in D['underpass']['parts']] if D.get('underpass') else []),
+        special=sorted((TD['h'] - 2 - c // (TD['w'] - 1)) * (TD['w'] - 1) + c % (TD['w'] - 1) for c in sp), pits=sorted((TD['h'] - 2 - c // (TD['w'] - 1)) * (TD['w'] - 1) + c % (TD['w'] - 1) for c in (D.get('underpass') or dict(cells=[]))['cells']), play=[play[0], -play[3], play[2], -play[1]], view=[VX0, -VY1, VX1, -VY0], cell=buildings.CELL, tile=TS, tiles=[], high=HIGH,
         water=[dict(pts=[X(p) for p in w['rings'][0]], y=round(float(np.median(w['mesh']['z'])), 2)) for w in D['water'] if not w['stream']],
-        trees=place(D['trees']), lamps=[[*X((l['x'], l['y'])), round(l['dir'], 2), 0 if l['kind'] == 'street' else 1] for l in D['lamps']], benches=[[*X((b['x'], b['y'])), b['dir']] for b in D['benches']], signals=[], bollards=[X(b) for b in D['bollards']], barriers=[], altanka=[*X(AC), altInfo['step'], altInfo['base']],
+        trees=place(D['trees']), lamps=[[*X((l['x'], l['y'])), round(l['dir'], 2), {'street': 0, 'love': 2}.get(l['kind'], 1)] for l in D['lamps']], benches=[[*X((b['x'], b['y'])), b['dir']] for b in D['benches']], signals=[], bollards=[X(b) for b in D['bollards']], barriers=[], altanka=[*X(AC), altInfo['step'], altInfo['base']], fountain=city.fountain, sprays=city.sprays, flags=city.flags,
+        splash=(lambda s: dict(x=s['at'][0], z=-s['at'][1], turn=s['turn'], half=s['half'], grate=sugarwater.GRATE, jets=sugarwater.jets(s, H(s['at']) + HIGH)))(D['splash']) if D.get('splash') else None,
         streets=[dict(name=s['name'], kind=s['kind'], width=s['width'], lanes=s['lanes'], oneway=s['oneway'], pts=[X(p) for p in s['pts']]) for s in D['streets'] if any(inplay(p) for p in s['pts'])], toSun=[sun_dir.x, sun_dir.z, -sun_dir.y])
     LV = os.path.join(OUT, 'level.json')
     if os.path.exists(LV): old = json.load(open(LV)); level.update({k: old[k] for k in ('lightScale', 'probe') if k in old})
@@ -335,7 +358,11 @@ for ti, tj in names:
             a = rnd.random() * 2 * math.pi; d = (a - info['step'] + math.pi) % (2 * math.pi) - math.pi
             if abs(d) > .52: r = rnd.uniform(4.4, 6.6); flowers(beds, (AC[0] + r * math.cos(a), AC[1] + r * math.sin(a)), rnd.uniform(.3, .42) if r > 5.2 else rnd.uniform(.4, .6), (0, 1) if r > 5.2 else (1, 1), one)
         for i in range(40): a0, a1 = [info['step'] + .52 + (2 * math.pi - 1.04) * q / 40 for q in (i, i + 1)]; p, q = [(AC[0] + 6.9 * math.cos(a), AC[1] + 6.9 * math.sin(a)) for a in (a0, a1)]; props.box(ground['kerb'], ((p[0] + q[0]) / 2, (p[1] + q[1]) / 2, .2), (math.dist(p, q) / 2, .06, .09), lin('#8f8c86'), math.atan2(q[1] - p[1], q[0] - p[0]), one)
-    k = pack(atlas); resolve(atlas, city.hi)
+    low, dark = [], []
+    if (U := D.get('underpass')) and tileOf(*U['parts'][0]['pts'][0][:2]) == (ti, tj):
+        low, faces, dark = underpass.build(D, ground, atlas, city.proxy, H, tess, one, HIGH)
+        for p, t in faces: n = len(solid['v']); solid['v'] += [[round(q[0], 2), round(q[2], 3), round(-q[1], 2)] for q in p]; solid['i'] += [[i + n for i in q] for q in t]
+    k = pack(atlas); resolve(atlas, city.hi, dict(under=ground))
     geo.write_glb(os.path.join(OUT, name + '_ground.glb'), {'ground': {**ground, **(dict(foliage=beds) if beds.k else {})}}); size = geo.write_glb(os.path.join(OUT, name + '_city.glb'), {f'{c}_hi': m for c, m in city.hi.items()}) if city.hi else 0
     # дані для фізики: стіни, підвищена земля, точна земля біля води, перила
     midt = lambda a, b: tileOf((a[0] + b[0]) / 2, (a[1] + b[1]) / 2) == (ti, tj)
@@ -347,7 +374,7 @@ for ti, tj in names:
         for a, b, *_ in E:
             L = math.dist(a, b); g = buildings.gap(x, a, b); P = lambda t: tuple(a[k] + (b[k] - a[k]) * t / L for k in (0, 1)); out += [(a, b, z0, z1)] if not g else [q for q in ((a, P(g[0]), z0, z1), (P(g[1]), b, z0, z1), (P(g[0]), P(g[1]), top, z1)) if math.dist(q[0], q[1]) > .05]
         return out
-    walls = [[*X(a), *X(b), round(z0, 2), round(z1, 2)] for x in D['buildings'] for a, b, z0, z1 in solid_walls(x) if midt(a, b)]
+    walls = [[*X(a), *X(b), round(z0, 2), round(z1, 2)] for x in D['buildings'] for a, b, z0, z1 in solid_walls(x) if midt(a, b)] + low
     lv, li = [], []
     for q in ('kerb', 'plaza', 'walk', 'grass', 'beds'):
         v, t = pick(*tris_of(D['ground'][q]), (ti, tj))
@@ -355,11 +382,11 @@ for ti, tj in names:
     json.dump(dict(x=x0, z=-y0, land=dict(v=lv, i=li), kerbs=kerbs, walls=walls, rails=rails, solid=dict(v=[e for p in solid['v'] for e in p], i=[e for p in solid['i'] for e in p])), open(os.path.join(OUT, name + '.json'), 'w'), separators=(',', ':'))
     log(name, 'hi', sum(g.tris for c in city.hi.values() for g in c.values()), 'ground', sum(g.tris for g in ground.values()), 'atlas shrink %.2f used %.2f' % (k, atlas.used), 'city MB %.1f' % (size / 1e6))
     if 'models' in argv: continue
-    if not st: st = Stage([]); mesh('O', *proxyAll, None, [mat('o', bm)]); skirt_mesh(skirtsAll); v, t = grid((VX0, VY0, VX1, VY1), -.25); mesh('L', v, t, None, [mat('l', gm)])
-    base_spots = st.spots; st.spots = base_spots + [(*p, 46, (1, .64, .32), .4) for p in city.glow]; st.focus(rect, 60, [(ti + a, tj + b) for a in (-1, 0, 1) for b in (-1, 0, 1)]); st.spots = base_spots
+    if not st: st = Stage([]); mesh('O', *proxyAll, None, [mat('o', bm)]); skirt_mesh(skirtsAll); v, t = grid((VX0, VY0, VX1, VY1), -.25, True); mesh('L', v, t, None, [mat('l', gm)])
+    base_spots = st.spots; st.spots = base_spots + [(*p, 46, (1, .64, .32), .4) for p in city.glow] + dark; st.focus(rect, 60, [(ti + a, tj + b) for a in (-1, 0, 1) for b in (-1, 0, 1)]); st.spots = base_spots
     # спрощені стіни цього блоку заважають докладним: ховаємо їх, зсунувши ціль на 2 см назовні не вийде, тож будинки блоку просто вилучаємо з копії
     keep = bpy.data.objects['O']; pv, pf = proxyAll; c = [sum(pv[i][k] for i in q) / len(q) for q in pf for k in (0, 1)]; home = lambda x, y: tileOf(*AC) if math.dist((x, y), AC) < 4.5 else tileOf(x, y)   # Альтанка стоїть на межі блоків, але вся належить одному: інакше її спрощена копія з-за межі затуляє світло
     hide = [i for i in range(len(pf)) if home(c[2 * i], c[2 * i + 1]) == (ti, tj) and nearplay((math.floor(c[2 * i] / CE), math.floor(c[2 * i + 1] / CE)))]
     bpy.data.objects.remove(keep); hs = set(hide); mesh('O', pv, [q for i, q in enumerate(pf) if i not in hs], None, [mat('o', bm)])
-    o = target_mesh(rect, uv, city.proxy, atlas.uv); st.target(o, W, GS); lit = st.bake(1, 1, 0, True, True, SPP); bounce = st.bake(0, 0, 1, False, True, SPP); sun = st.bake(0, 0, 1, True, False, 24)
+    o = target_mesh(rect, uv, city.proxy, atlas.uv); st.target(o, W, GS); lit = st.bake(1, 1, 0, True, True, max(SPP, 256) if dark else SPP); bounce = st.bake(0, 0, 1, False, True, SPP); sun = st.bake(0, 0, 1, True, False, 24)
     textures.save(bpy, OUT, name + '_light', srgb(np.clip((lit + bounce * WARM) / SCALE_L, 0, 1))); textures.save(bpy, OUT, name + '_sun', srgb(np.clip(sun, 0, 1))); bpy.data.objects.remove(o); bpy.data.images.remove(st.im); log(name, 'baked', len(st.lights), 'lights')

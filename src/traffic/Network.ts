@@ -16,6 +16,10 @@ export interface TrafficPath {
   junction: boolean;
   /** Обривається посеред міста: туди не їдемо */
   dead?: boolean;
+  /** Номер пари дротів над смугою: тут їздять тролейбуси */
+  wire?: number;
+  /** Наскільки довга машина бере вбік у цьому повороті: зсув передньої осі ліворуч, м, кожні 3 м від точки за 15 м до повороту */
+  swing?: number[];
   /** З ким перетинається: шлях, від, до (тут), від, до (там) */
   conf?: [number, number, number, number, number][];
   /** Сигнал світлофора та стоп-лінія */
@@ -31,6 +35,15 @@ export interface TrafficData {
   /** Знаки «в'їзд заборонено» на межі зони: x, z, куди дивиться */
   signs: [number, number, number][];
   barriers: [number, number, number, number][];
+  wires: WireData;
+}
+/** Контактна мережа: tools/map/wires.mjs. Висоти над дорогою */
+export interface WireData {
+  /** Середини пар: x, z, висота, x, z, висота... */
+  lines: number[][];
+  /** Розтяжки, ізолятори, консолі: радіус, далі x, z, висота... */
+  strokes: number[][];
+  poles: [number, number][];
 }
 export interface Spot { x: number; z: number; ux: number; uz: number }
 
@@ -68,6 +81,14 @@ export class Network {
   }
 
   limit(id: number, s: number): number { const l = this.limits[id]; return l[clamp(Math.round(s / SLICE), 0, l.length - 1)]; }
+
+  /** Зсув довгої машини в повороті id на відстані s від його початку; до повороту s від'ємне. Той самий сплайн, що в wires.mjs */
+  swing(id: number, s: number): number {
+    const v = this.paths[id].swing, k = (s + 15) / 3;
+    if (!v || k <= 0 || k >= v.length) return 0;
+    const i = Math.floor(k), t = k - i, a = v[i - 1] ?? 0, b = v[i], c = v[i + 1] ?? 0, d = v[i + 2] ?? 0;
+    return b + 0.5 * t * (c - a + t * (2 * a - 5 * b + 4 * c - d + t * (3 * (b - c) + d - a)));
+  }
 
   /** Найближче s на шляху та бокова відстань; додатна = ліворуч за ходом */
   project(id: number, x: number, z: number): { s: number; off: number } {

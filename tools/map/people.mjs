@@ -5,29 +5,30 @@
  * Усе перевіряємо за растром землі: люди не йдуть крізь будинки, воду, клумби, а проїзну частину перетинають лише зеброю.
  */
 import { readFileSync, writeFileSync } from 'node:fs';
+import { ground } from './mask.mjs';
 import { readOsm } from './osm.mjs';
 
 const area = process.argv[2] ?? 'center', root = new URL('../../', import.meta.url), json = (f) => JSON.parse(readFileSync(new URL(f, root), 'utf8'));
 const cfg = json('tools/map/areas.json')[area], D = json(`data/${area}.json`), T = json('build/city/traffic.json'), { ways } = readOsm(root, cfg.origin);
 const [vx0, vy0, vx1, vy1] = cfg.view, r2 = (v) => Math.round(v * 100) / 100, dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]), at = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
 
-// ---------- растр землі, 25 см ----------
-const Q = 4, W = Math.ceil((vx1 - vx0) * Q), H = Math.ceil((vy1 - vy0) * Q), mask = new Uint8Array(W * H), K = { none: 0, road: 1, kerb: 2, plaza: 3, walk: 4, grass: 5, water: 6, beds: 7, house: 8, main: 9 };
-const fill = (rings, kind, only) => {   // парне-непарне заповнення рядками
-  let lo = 1e9, hi = -1e9; for (const r of rings) for (const p of r) { lo = Math.min(lo, p[1]); hi = Math.max(hi, p[1]); }
-  for (let j = Math.max(0, Math.floor((lo - vy0) * Q)); j <= Math.min(H - 1, Math.ceil((hi - vy0) * Q)); j++) {
-    const y = vy0 + (j + 0.5) / Q, xs = []; for (const r of rings) for (let i = 0; i < r.length; i++) { const a = r[i], b = r[(i + 1) % r.length]; if (a[1] > y !== b[1] > y) xs.push(a[0] + ((y - a[1]) / (b[1] - a[1])) * (b[0] - a[0])); }
-    xs.sort((a, b) => a - b); for (let k = 0; k + 1 < xs.length; k += 2) for (let i = Math.max(0, Math.ceil((xs[k] - vx0) * Q - 0.5)); i <= Math.min(W - 1, Math.floor((xs[k + 1] - vx0) * Q - 0.5)); i++) if (!only || mask[j * W + i] === only) mask[j * W + i] = kind;
-  }
-};
-for (const k of ['grass', 'walk', 'plaza', 'beds', 'water', 'kerb', 'road']) { const { v, i } = D.ground[k]; for (let t = 0; t < i.length; t += 3) fill([[0, 1, 2].map((q) => [v[i[t + q] * 2], v[i[t + q] * 2 + 1]])], K[k]); }
-for (const s of D.streets) if (s.kind !== 'service') for (let i = 1; i < s.pts.length; i++) { const [a, b] = [s.pts[i - 1], s.pts[i]], l = dist(a, b) || 1, n = [(-(b[1] - a[1]) / l) * (s.width / 2 + 0.5), ((b[0] - a[0]) / l) * (s.width / 2 + 0.5)], e = [((b[0] - a[0]) / l) * 2, ((b[1] - a[1]) / l) * 2]; fill([[[a[0] - e[0] + n[0], a[1] - e[1] + n[1]], [b[0] + e[0] + n[0], b[1] + e[1] + n[1]], [b[0] + e[0] - n[0], b[1] + e[1] - n[1]], [a[0] - e[0] - n[0], a[1] - e[1] - n[1]]]], K.main, K.road); }
-for (const b of D.buildings) if (b.base < 2.2) fill(b.pts, K.house);
-{ const c = D.altanka.center; fill([Array.from({ length: 16 }, (_, i) => [c[0] + 5.6 * Math.cos((i * Math.PI) / 8), c[1] + 5.6 * Math.sin((i * Math.PI) / 8)])], K.house); }
-const kind = (p) => { const i = Math.floor((p[0] - vx0) * Q), j = Math.floor((p[1] - vy0) * Q); return i < 0 || j < 0 || i >= W || j >= H ? -1 : mask[j * W + i]; };
+const { K, kind: kind0, mask, Q, W, H } = ground(D, cfg);
+// настил Харківського мосту у растр не потрапляє, а тротуари на ньому ширші за 10 м: домальовуємо, щоб люди ходили мостом (решта мостів поки без перехожих)
+for (const d of D.decks) if (d.rail === 'iron') { const { v, i } = d.ground.walk; for (let t = 0; t < i.length; t += 3) { const q = [0, 1, 2].map((k) => [v[i[t + k] * 2], v[i[t + k] * 2 + 1]]), side = (a, b, p) => (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]), px = (k, lo) => q.map((p) => Math.floor((p[k] - lo) * Q));
+  const [xs, ys] = [px(0, vx0), px(1, vy0)]; for (let j = Math.min(...ys); j <= Math.max(...ys); j++) for (let c = Math.min(...xs); c <= Math.max(...xs); c++) { const p = [vx0 + (c + 0.5) / Q, vy0 + (j + 0.5) / Q], s = [0, 1, 2].map((k) => side(q[k], q[(k + 1) % 3], p)); if (mask[j * W + c] === K.none && (s.every((n) => n >= 0) || s.every((n) => n <= 0))) mask[j * W + c] = K.walk; } } }
+/** Плиту фонтана «Рідкий цукор» обходять, хоч вона й рівна */
+const kind = (p) => (D.splash && dist(p, D.splash.at) < D.splash.half * 1.42 ? K.house : kind0(p));
 const zebra = (p) => D.crossings.findIndex((c) => { const x = p[0] - c.x, y = p[1] - c.y; return Math.abs(x * c.dir[0] + y * c.dir[1]) < 2.2 && Math.abs(x * -c.dir[1] + y * c.dir[0]) < c.width / 2 + 2.5; });
+/** Земля без мостів; вісь y на північ */
+const land = ([x, y]) => { const { x0, y0, step, w, h, z } = D.terrain, a = Math.min(w - 1.001, Math.max(0, (x - x0) / step)), b = Math.min(h - 1.001, Math.max(0, (y - y0) / step)), i = Math.floor(a), j = Math.floor(b), u = a - i, v = b - j, n = (c, d) => z[(j + d) * w + i + c]; return (n(0, 0) * (1 - u) + n(1, 0) * u) * (1 - v) + (n(0, 1) * (1 - u) + n(1, 1) * u) * v; };
+/** Край мосту там, де палуба вища чи нижча за землю поруч: через такий уступ стежки не ведемо */
+const ledge = (p) => D.decks.some((d) => {
+  const [ax, ay] = d.a, ux = d.b[0] - ax, uy = d.b[1] - ay, t = Math.min(1, Math.max(0, ((p[0] - ax) * ux + (p[1] - ay) * uy) / (ux * ux + uy * uy)));
+  if (Math.abs(d.ha + (d.hb - d.ha) * t - land(p)) < 0.2) return false;
+  return d.outline.some((a, i) => { const b = d.outline[(i + 1) % d.outline.length], x = b[0] - a[0], y = b[1] - a[1], q = Math.min(1, Math.max(0, ((p[0] - a[0]) * x + (p[1] - a[1]) * y) / (x * x + y * y || 1))); return dist(p, [a[0] + x * q, a[1] + y * q]) < 0.55; });
+});
 /** Чи можна тут іти; room: чи не впирається плече в стіну */
-const ok = (p) => { const k = kind(p); return k > 0 && k !== K.water && k !== K.beds && k !== K.house && (k !== K.main || zebra(p) >= 0); };
+const ok = (p) => { const k = kind(p); return k > 0 && !ledge(p) && k !== K.water && k !== K.beds && k !== K.house && (k !== K.main || zebra(p) >= 0); };
 const roomy = (p) => ok(p) && [[0.4, 0], [-0.4, 0], [0, 0.4], [0, -0.4]].every(([x, y]) => { const k = kind([p[0] + x, p[1] + y]); return k > 0 && k !== K.house && k !== K.water; });
 
 // ---------- лінії -> точки кожен метр ----------

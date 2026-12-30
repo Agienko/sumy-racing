@@ -1,5 +1,7 @@
 import { SOUND as S } from '../config/sound.ts';
 import { clamp, lerp } from '../core/types.ts';
+import { BandSound } from './BandSound.ts';
+import type { Concert } from './BandSound.ts';
 import { crunch, dice, engine, glass, noise, RATE } from './synth.ts';
 
 /** Що гра розповідає звуку щокадру. Метри, м/с. */
@@ -17,6 +19,8 @@ export interface SoundFrame {
   cars: readonly { id: number; x: number; z: number; v: number }[];
   /** Відстань до річки чи ставка */
   water: number;
+  /** Вуличний гурт */
+  band?: Concert | null;
 }
 interface Loop { src: AudioBufferSourceNode; gain: GainNode }
 interface Voice { id: number; roll: Loop; motor: Loop; pan: StereoPannerNode; out: GainNode }
@@ -50,6 +54,7 @@ export class Sound {
   private readonly roll: Loop; private readonly hiss: Loop; private readonly skid: Loop; private readonly wind: Loop; private readonly scrape: Loop; private readonly river: Loop; private readonly city: Loop;
   private readonly voices: Voice[];
   private readonly shots: { crunch: AudioBuffer[]; glass: AudioBuffer };
+  private readonly band: BandSound;
   private readonly random = dice(2026);
   private lastHit = -1; private nextBird = 2; private volume = 0.7;
 
@@ -80,6 +85,7 @@ export class Sound {
       return { id: -1, pan, out, roll: loop(soft, [filter('bandpass', 950, 0.5), pan]), motor: loop(idle, [filter('lowpass', 420), pan]) };
     });
     this.shots = { crunch: [11, 12, 13].map((s) => buf(crunch(s))), glass: buf(glass(14)) };
+    this.band = new BandSound(ctx, this.outside);
   }
 
   /** 0..10 */
@@ -107,7 +113,7 @@ export class Sound {
 
     if (f.hit > S.crash.minHit && now - this.lastHit > 0.09) { this.lastHit = now; const p = clamp((f.hit - S.crash.minHit) / (S.crash.fullHit - S.crash.minHit), 0, 1); this.shot(this.shots.crunch[Math.floor(this.random() * 3)], S.crash.volume * (0.12 + 0.88 * p ** 0.8), 1.25 - 0.4 * p, 1400 + 9000 * p); }
     if (f.panes) this.shot(this.shots.glass, S.glass * Math.min(1, 0.6 + f.panes * 0.15), 0.95 + this.random() * 0.15, 16000);
-    this.drive(f, to);
+    this.drive(f, to); this.band.update(f.band ?? null, f.ear);
     if ((this.nextBird -= f.dt) < 0) { this.nextBird = 1.5 + this.random() * 6; this.bird(now); }
   }
 

@@ -103,7 +103,8 @@ def props():
     for i in range(8):
         for z in (.55, .95): box(p, (0, -1.05 + i * .3, z), (.02, .15, .11), lin('#c3271d' if i % 2 else '#e9e7e2'))
     for y in (-.95, .95): box(p, (0, y, .55), (.03, .03, .55), D); box(p, (0, y, .03), (.35, .04, .03), D)
-    out['barrier'] = dict(prop=p); return out
+    import love
+    out['barrier'] = dict(prop=p); out['lamp_love'] = love.lantern(); return out
 
 def altanka(C, atlas, proxy):
     """За фото altanka-01..06 і частинами з OSM: цоколь 1.2 м, 8 стовпів, 4 аркові щипці, четверик, купол, шпиль 11.5 м"""

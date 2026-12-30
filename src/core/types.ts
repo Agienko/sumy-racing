@@ -1,3 +1,4 @@
+import type { WireData } from '../traffic/Network.ts';
 import type { TerrainData } from './terrain.ts';
 
 export interface Vec3 { x: number; y: number; z: number }
@@ -20,13 +21,15 @@ export interface Level {
   tiles: [number, number][];
   /** Клітинки рельєфу, де землю задають точні трикутники блоку: береги й мости */
   special: number[];
+  /** Клітинки рельєфу з отворами над сходами підземного переходу: під ними немає навіть дна */
+  pits?: number[];
   /** Глибока вода: контур і рівень */
   water: { pts: [number, number][]; y: number }[];
   /** Наскільки тротуар вищий за дорогу */
   high: number;
   /** x, z, масштаб, поворот, вид, чи освітлює крону сонце */
   trees: [number, number, number, number, number, number][];
-  /** x, z, напрям, вид (0 вуличний, 1 парковий) */
+  /** x, z, напрям, вид (0 вуличний, 1 парковий, 2 «Ліхтар кохання») */
   lamps: [number, number, number, number][];
   benches: [number, number, number][];
   /** x, z, куди дивиться, номер сигналу */
@@ -36,6 +39,19 @@ export interface Level {
   bollards: [number, number][];
   /** x, z, напрям вулиці, ширина */
   barriers: [number, number, number, number][];
+  /** Фонтан. Струмені: x, y, z сопла, висота, розліт. Каскади: x0, z0, x1, z1 підніжжя завіси й рівень води під нею */
+  fountain?: { jets: [number, number, number, number, number][]; falls: [number, number, number, number, number][] } | null;
+  /** Решта фонтанів: струмені кожного окремо, як у fountain */
+  sprays?: [number, number, number, number, number][][];
+  /** Прапори: x, y, z нижнього кута біля щогли, довжина, висота полотнища, кольори (0 державний, 1 синій) */
+  flags?: [number, number, number, number, number, number][];
+  /** Фонтан урівень із бруківкою («Рідкий цукор»): центр плити, поворот, пів ширини плити й решітки; струмені як у fountain */
+  splash?: { x: number; z: number; turn: number; half: number; grate: number; jets: [number, number, number, number, number][] } | null;
+  /** Опори контактної мережі: x, z */
+  poles?: [number, number][];
+  wires?: WireData;
+  /** Вуличні музиканти: середина гурту, куди дивляться */
+  band?: { x: number; z: number; yaw: number };
   altanka: [number, number, number, number];
   streets: Street[];
   lightScale: number;
@@ -44,7 +60,10 @@ export interface Level {
 }
 
 /** Мінікарта: tools/map/minimap.mjs. Контури = x, z, x, z... */
-export interface MiniMapData { walks: { name: string | null; pts: [number, number][] }[]; houses: number[][]; water: number[][] }
+export interface MiniMapData { walks: { name: string | null; pts: [number, number][] }[]; houses: number[][]; water: number[][]; reach?: ReachData }
+
+/** Куди машина не доїде: tools/map/reach.mjs. Клітинки по 1 м від (x, z), рядок за рядком; runs = довжини проміжків, спершу доступний */
+export interface ReachData { x: number; z: number; w: number; h: number; runs: number[] }
 
 /** Стіна: x0, z0, x1, z1, низ, верх. Висоти абсолютні, з рельєфом */
 export type Wall = [number, number, number, number, number, number];

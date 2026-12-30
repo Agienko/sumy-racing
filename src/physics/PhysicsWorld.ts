@@ -1,6 +1,9 @@
+import { onStage } from '../band/Band.ts';
+import { GEAR } from '../config/band.ts';
 import RAPIER from '@dimforge/rapier3d-compat';
 import { Terrain } from '../core/terrain.ts';
 import { axisAngle } from '../core/types.ts';
+import { TROLLEY } from '../config/trolley.ts';
 import type { Surface } from '../core/damage.ts';
 import type { Level, TileData, Vec3, Wall } from '../core/types.ts';
 
@@ -9,11 +12,14 @@ export const STEP = 1 / 60;
 const kind = (me: number, hits: number): number => ((me << 16) | hits) >>> 0;
 export const GROUP = { player: kind(1, 0xffff), driven: kind(2, 1 | 4 | 8), wreck: kind(4, 0xffff), debris: kind(8, 0xffff), fixed: kind(16, 0xffff) } as const;
 
+/** На скільки дно водойм нижче за рельєф, м */
+const BED = 1.5;
+
 /** Світ Rapier: земля, стіни будинків, стовпи. Нерухоме з'являється блоками довкола гравця, рухомі тіла додають інші модулі. */
 export class PhysicsWorld {
   readonly world: RAPIER.World;
   readonly terrain: Terrain;
-  private readonly level: Level; private readonly play: Level['play']; private readonly high: number; private readonly special: ReadonlySet<number>;
+  private readonly level: Level; private readonly play: Level['play']; private readonly high: number; private readonly special: ReadonlySet<number>; private readonly pits: ReadonlySet<number>;
   private readonly tiles = new Map<string, { own: RAPIER.Collider[]; done: boolean }>();
   /** Дрібні предмети блоків: дерева, ліхтарі, лави */
   private readonly props = new Map<string, (() => RAPIER.Collider)[]>();
@@ -29,15 +35,17 @@ export class PhysicsWorld {
     this.world = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
     this.world.timestep = STEP;
     this.level = level; this.play = level.play; this.high = level.high;
-    this.terrain = new Terrain(level.terrain); this.special = new Set(level.special);
+    this.terrain = new Terrain(level.terrain); this.special = new Set(level.special); this.pits = new Set(level.pits);
     const [x0, z0, x1, z1] = level.play, top = (x: number, z: number) => this.terrain.height(x, z) + level.high;
     const pole = (x: number, z: number, r: number, h: number, surface: Surface = 'metal') => this.later(x, z, () => this.fixed(RAPIER.ColliderDesc.cylinder(h / 2, r), x, top(x, z) + h / 2, z, 0.4, surface));
     for (const [x, z, s] of level.trees) if (x > x0 && x < x1 && z > z0 && z < z1) pole(x, z, 0.24 * s, 3, 'wood');
-    for (const [x, z, , kind] of level.lamps) pole(x, z, 0.13, kind ? 3.6 : 8);
+    for (const [x, z, , kind] of level.lamps) pole(x, z, kind === 2 ? 0.3 : 0.13, kind ? 3.6 : 8);
+    for (const [x, z] of level.poles ?? []) pole(x, z, TROLLEY.pole.radius * 1.3, TROLLEY.pole.height);
     for (const [x, z] of level.signals) pole(x, z, 0.1, 3.5);
     for (const [x, z] of level.signs ?? []) pole(x, z, 0.06, 2.75);
     for (const [x, z] of level.bollards) pole(x, z, 0.13, 0.86);
     for (const [x, z, a] of level.benches) this.later(x, z, () => this.fixed(RAPIER.ColliderDesc.cuboid(0.28, 0.42, 0.9).setRotation(axisAngle(0, 1, 0, a)), x, top(x, z) + 0.42, z, 0.4, 'wood'));
+    if (level.band) for (const [x, z, turn, w, h, d] of GEAR) { const p = onStage(level.band, x, z); this.later(p.x, p.z, () => this.fixed(RAPIER.ColliderDesc.cuboid(w, h / 2, d).setRotation(axisAngle(0, 1, 0, level.band!.yaw + turn)), p.x, top(p.x, p.z) + h / 2, p.z, 0.4, 'metal')); }
     // Альтанка: восьмикутний цоколь і сходи як пандус
     const [ax, az, step, base] = level.altanka, y = this.terrain.height(ax, az);
     this.later(ax, az, () => this.fixed(RAPIER.ColliderDesc.cylinder(3, 3.85), ax, 3 + y, az));
@@ -68,7 +76,7 @@ export class PhysicsWorld {
     const mesh = (v: Float32Array, i: Uint32Array) => { if (i.length) own.push(this.fixed(RAPIER.ColliderDesc.trimesh(v, i, RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES), 0, 0, 0, 1, 'ground')); };
     const box = ([ax, az, bx, bz, lo, hi]: Wall, thick: number, friction: number) => { const l = Math.hypot(bx - ax, bz - az), h = (hi - lo) / 2, c = this.fixed(RAPIER.ColliderDesc.cuboid(l / 2, h, thick).setRotation(axisAngle(0, 1, 0, -Math.atan2(bz - az, bx - ax))), (ax + bx) / 2, lo + h, (az + bz) / 2, friction); own.push(c); return c; };
     const area = [t.x + 0.1, t.z - size + 0.1, t.x + size - 0.1, t.z - 0.1] as const, g = land.mesh(area, (c) => !this.special.has(c)); mesh(g.v, g.i);
-    const bed = land.mesh(area, (c) => this.special.has(c)); for (let k = 1; k < bed.v.length; k += 3) bed.v[k] -= 1.5; mesh(bed.v, bed.i); yield;   // дно річки: щоб машина не падала в порожнечу
+    const deep = (c: number) => this.special.has(c) && !this.pits.has(c), bed = land.mesh(area, deep); for (let k = 1; k < bed.v.length; k += 3) bed.v[k] -= BED; mesh(bed.v, bed.i); const edge = land.skirt(area, deep, BED); mesh(edge.v, edge.i); yield;   // дно річки: щоб машина не падала в порожнечу
     mesh(new Float32Array(t.solid.v), new Uint32Array(t.solid.i)); yield;
     const n = t.land.v.length / 2, v = new Float32Array((n + t.kerbs.length * 4) * 3), idx = new Uint32Array(t.land.i.length + t.kerbs.length * 6);
     for (let k = 0; k < n; k++) { const x = t.x + t.land.v[k * 2] / 100, z = t.z - t.land.v[k * 2 + 1] / 100; v[k * 3] = x; v[k * 3 + 1] = land.ground(x, z) + this.high; v[k * 3 + 2] = z; }

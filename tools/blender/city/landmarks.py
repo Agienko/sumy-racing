@@ -5,10 +5,17 @@ import sights
 from geo import Geo, lin
 from props import add, box, lathe, tube, unit, TAU
 
+KEY = (-.68, .2, .7)   # умовне світло для ліплення форми: світло на постать знімається в одній точці, без цього вона пласка
+def bronze(c, n):
+    """Об'єм і патина: випуклості протерті до теплого, низи й тінь темні, трохи зеленуваті"""
+    d = max(0., n[0] * KEY[0] + n[1] * KEY[1] + n[2] * KEY[2]); f = .47 + .17 * n[2] + .78 * d; g = max(0., .5 - d) * .5
+    return tuple(min(1., x * f * (1 + g * t)) for x, t in zip(c, (-.25, .25, .45)))
+
+
 class Kit:
     """Одна пам'ятка. Гладкі стіни мають місце в карті світла, дрібний декор бере світло найближчої стіни."""
     def __init__(s, atlas, density, detail, tess, z):
-        s.atlas, s.den, s.detail, s.tess, s.z = atlas, density, detail, tess, z; s.W, s.R, s.G, s.O, s.P = Geo(), Geo(), Geo(), Geo(), Geo(); s.faces, s.proxy, s.glow = [], [], []
+        s.atlas, s.den, s.detail, s.tess, s.z = atlas, density, detail, tess, z; s.W, s.R, s.G, s.O, s.P, s.F, s.B = Geo(), Geo(), Geo(), Geo(), Geo(), Geo(), Geo(); s.jets, s.falls, s.flags = [], [], []; s.tops, s.small = [], False; s.faces, s.proxy, s.glow = [], [], []
     def face(s, p):
         """Найближча до точки стіна"""
         def far(f):
@@ -17,10 +24,19 @@ class Kit:
     @staticmethod
     def on(f, p):
         a, b, z0, z1, r, u, n, L = f; t = (p[0] - a[0]) * u[0] + (p[1] - a[1]) * u[1]; return r, min(.98, max(.02, t / L)), min(.98, max(.02, (p[2] - z0) / (z1 - z0)))
-    def L(s, p): return s.on(s.face(p), p)
+    def stand(s, p):
+        """Плита, на якій стоїть точка. Малі форми беруть світло з неї: боки низьких плит переважно під землею й темні"""
+        if not s.small: return None
+        def shut(z):   # на плиті тут стоїть тумба: світло під нею чорне
+            return any(z0 < z + .2 and z1 > z + .25 and math.hypot(p[0] - a[0] - u[0] * t, p[1] - a[1] - u[1] * t) < 1. for a, b, z0, z1, r, u, n, L in s.faces for t in [min(L, max(0, (p[0] - a[0]) * u[0] + (p[1] - a[1]) * u[1]))])
+        q = [(z, T) for z, T in s.tops if z < p[2] + .3 and 0 < p[0] - T.box[0] < T.box[2] and 0 < p[1] - T.box[1] < T.box[3] and not shut(z)]
+        if not q: return None
+        T = max(q, key=lambda e: e[0])[1]; x0, y0, w, h = T.box; lim = lambda v, o, d: min(o + d - .75, max(o + .75, v)) if d > 1.6 else o + d / 2   # край плити в карті світла темний
+        return lambda v: T((lim(v[0], x0, w), lim(v[1], y0, h)))
+    def L(s, p): T = s.stand(p); return T(p) if T else s.on(s.face(p), p)
     def near(s, c):
         """Світло для цілої деталі з однієї стіни: інакше грань розтягується між різними місцями карти світла й виходить смугастою"""
-        f = s.face(c); return lambda p: s.on(f, p)
+        T = s.stand(c); f = s.face(c); return T or (lambda p: s.on(f, p))
     def wall(s, a, b, z0, z1, col):
         L = math.dist(a, b); u = ((b[0] - a[0]) / L, (b[1] - a[1]) / L); n = (u[1], -u[0]); r = s.atlas.rect(L, z1 - z0, s.den); f = (a, b, z0, z1, r, u, n, L); s.faces.append(f); s.proxy.append((a, b, z0, z1, r))
         s.W.poly([(*a, z0), (*b, z0), (*b, z1), (*a, z1)], [(0, z0 / 4), (L / 4, z0 / 4), (L / 4, z1 / 4), (0, z1 / 4)], [(r, 0, 0), (r, 1, 0), (r, 1, 1), (r, 0, 1)], col, (*n, 0)); return f
@@ -28,7 +44,7 @@ class Kit:
     def top(s, pts, dens=None):
         x0, y0 = min(p[0] for p in pts) - .6, min(p[1] for p in pts) - .6; w, h = max(p[0] for p in pts) + .6 - x0, max(p[1] for p in pts) + .6 - y0; r = s.atlas.rect(w, h, dens or s.den * .5); f = lambda p: (r, min(.99, max(.01, (p[0] - x0) / w)), min(.99, max(.01, (p[1] - y0) / h))); f.box = (x0, y0, w, h); f.r = r; return f
     def cap(s, pts, z, col):
-        T = s.top(pts); t3 = [tuple((*pts[i], z) for i in t) for t in s.tess([[(*p, 0) for p in pts]])]; s.tris(t3, T, col)
+        T = s.top(pts); s.tops.append((z, T)); t3 = [tuple((*pts[i], z) for i in t) for t in s.tess([[(*p, 0) for p in pts]])]; s.tris(t3, T, col)
     def tris(s, t3, T, col):
         s.proxy.append((t3, T.r, T.box))
         for t in t3:
@@ -105,7 +121,8 @@ class Kit:
     def stairs(s, c, ang, w, n, front, z, col):
         for i in range(n): d = .34 * (n - i); h = z * (i + 1) / n; box(s.W, (c[0] + math.cos(ang) * (front + d / 2), c[1] + math.sin(ang) * (front + d / 2), h / 2 - 1), (d / 2, w / 2 + (n - i) * .12, h / 2 + 1), col, ang, s.L)
     def out(s):
-        return dict(plaster=s.W, roof=s.R, glass=s.G, gold=s.O, water=s.P)
+        s.B.c = [bronze(c, n) for c, n in zip(s.B.c, s.B.n)]
+        return dict(plaster=s.W, roof=s.R, glass=s.G, gold=s.O, water=s.P, fall=s.F, bronze=s.B)
 
 def spaced(L, step, m=.8):
     n = max(1, int((L - 2 * m) // step)); return [(L - (n - 1) * step) / 2 + i * step for i in range(n)]
@@ -244,5 +261,5 @@ def bell(k, b):
 KINDS = dict(spaso=spaso, troitsky=troitsky, voskr=voskr, bell=bell, **sights.KINDS)
 def build(b, atlas, density, detail, tess, z):
     k = Kit(atlas, density, detail, tess, z); KINDS[b['landmark']](k, b); up = lambda p: (p[0], p[1], p[2] + z)
-    for g in (k.W, k.R, k.G, k.O, k.P): g.p = [up(p) for p in g.p]
-    k.proxy = [(q[0], q[1], q[2] + z, q[3] + z, q[4]) if len(q) == 5 else ([tuple(map(up, t)) for t in q[0]], q[1], q[2]) for q in k.proxy]; k.glow = [up(p) for p in k.glow]; return k
+    for g in (k.W, k.R, k.G, k.O, k.P, k.F, k.B): g.p = [up(p) for p in g.p]
+    k.proxy = [(q[0], q[1], q[2] + z, q[3] + z, q[4]) if len(q) == 5 else ([tuple(map(up, t)) for t in q[0]], *q[1:]) for q in k.proxy]; k.glow = [up(p) for p in k.glow]; k.jets = [(*up(p), *q) for *p, q in k.jets]; k.falls = [(up(a), up(c)) for a, c in k.falls]; k.flags = [(*up(f[:3]), *f[3:]) for f in k.flags]; return k

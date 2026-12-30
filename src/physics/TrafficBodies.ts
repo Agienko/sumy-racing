@@ -1,9 +1,10 @@
 import RAPIER from '@dimforge/rapier3d-compat';
 import { DAMAGE } from '../config/damage.ts';
-import { MODELS, TRAFFIC as T } from '../config/traffic.ts';
+import { MODELS, PARKED as P, TRAFFIC as T } from '../config/traffic.ts';
 import type { Contact, Dent } from '../core/damage.ts';
 import { rotate } from '../core/types.ts';
 import type { Vec3 } from '../core/types.ts';
+import type { Parked } from '../traffic/Parked.ts';
 import type { Traffic, TrafficCar } from '../traffic/Traffic.ts';
 import { GROUP, STEP } from './PhysicsWorld.ts';
 import type { PhysicsWorld } from './PhysicsWorld.ts';
@@ -20,18 +21,19 @@ const ZERO = { x: 0, y: 0, z: 0 }, SPRING = { rest: 0.3, stiffness: 32 };
 export class TrafficBodies {
   private readonly items = new Map<number, Item>();
   private readonly byCollider = new Map<number, Item>();
-  private readonly physics: PhysicsWorld; private readonly traffic: Traffic;
+  private readonly physics: PhysicsWorld; private readonly traffic: Traffic; private readonly parked: Parked | null;
+  private readonly standing: TrafficCar[] = []; private player = { x: 0, z: 0 };
   /** Нові вм'ятини для рендера */
   dents: { id: number; dent: Dent }[] = [];
   private seed = 1;
 
-  constructor(physics: PhysicsWorld, traffic: Traffic) { this.physics = physics; this.traffic = traffic; }
+  constructor(physics: PhysicsWorld, traffic: Traffic, parked: Parked | null = null) { this.physics = physics; this.traffic = traffic; this.parked = parked; }
 
   get count(): number { return this.items.size; }
 
   /** Перед кроком світу, після Traffic.step */
   before(player: { x: number; z: number }): void {
-    const alive = new Set<number>();
+    const alive = new Set<number>(); this.player = player;
     for (const c of this.traffic.cars) {
       const d = Math.hypot(c.x - player.x, c.z - player.z), had = this.items.get(c.id);
       if (d > (had ? T.bodyFar : T.bodyNear)) continue;
@@ -40,13 +42,34 @@ export class TrafficBodies {
       if (c.mode === 'drive') this.lead(it); else this.roll(it);
       it.lin = it.body.linvel(); it.ang = it.body.angvel();
     }
+    // припарковані: тіло спить, доки його не зачепили, тому вони майже нічого не коштують
+    let fresh = 0;
+    for (const c of this.parked?.near(player.x, player.z, P.bodyFar, this.standing) ?? []) {
+      const had = this.items.get(c.id);
+      if (!had && (fresh >= P.perStep || Math.hypot(c.x - player.x, c.z - player.z) > P.bodyNear)) continue;
+      if (!had) { fresh++; this.create(c); }
+      alive.add(c.id);
+    }
     for (const [id, it] of this.items) if (!alive.has(id)) this.remove(id, it);
+  }
+
+  /** Припарковану зачепили: далі це розбита машина потоку, а її місце порожнє */
+  private wake(it: Item, power: number): void {
+    if (it.car.mode !== 'parked' || !this.parked) return;
+    it.car = this.parked.take(it.car); it.car.hitPower = power; it.settled = false; this.traffic.join(it.car, this.player);
+    it.body.setLinearDamping(0); it.body.setAngularDamping(0); this.loosen(it);
   }
 
   /** Після кроку світу */
   after(): void {
     for (const it of this.items.values()) {
       const c = it.car, v = it.body.linvel(), w = it.body.angvel(), dv = Math.hypot(v.x - it.lin.x, v.y - it.lin.y, v.z - it.lin.z) + Math.hypot(w.x - it.ang.x, w.y - it.ang.y, w.z - it.ang.z) * 0.8;
+      if (c.mode === 'parked') {
+        if (it.body.isSleeping()) continue;
+        const a = it.body.translation(), p = c.pose.p;
+        if (dv > P.nudge || Math.hypot(a.x - p.x, a.z - p.z) > P.moved) { this.wake(it, dv); this.traffic.follow(it.car, { p: a, q: it.body.rotation() }, v); }
+        continue;
+      }
       if (c.mode === 'drive') {
         it.strain = it.strain * 0.9 + dv;   // і різкий удар, і довге підштовхування
         if (it.strain > T.knock) this.traffic.knock(c, dv);
@@ -65,6 +88,7 @@ export class TrafficBodies {
     for (const k of contacts) {
       const it = this.byCollider.get(k.other), dv = it ? (k.dv * playerMass) / MODELS[it.car.model].mass : 0;
       if (!it || dv < DAMAGE.minHit) continue;
+      this.wake(it, dv);
       const { p, q } = it.body.isValid() ? { p: it.body.translation(), q: it.body.rotation() } : it.car.pose, inv = { x: -q.x, y: -q.y, z: -q.z, w: q.w }, d = DAMAGE.dent;
       const n = rotate(inv, { x: -k.n.x, y: -k.n.y, z: -k.n.z }), kind = Math.abs(n.y) > 0.6 ? 'roof' : Math.abs(n.z) >= Math.abs(n.x) ? 'end' : 'side';
       this.dents.push({ id: it.car.id, dent: { p: rotate(inv, { x: k.p.x - p.x, y: k.p.y - p.y, z: k.p.z - p.z }), n, halfW: k.halfW, halfH: k.halfH, radius: d.radius, depth: Math.min(d.maxDepth[kind], 0.012 + (dv - DAMAGE.minHit) * d.depthPerHit), crush: d.crush[kind], seed: this.seed++ } });
@@ -76,7 +100,7 @@ export class TrafficBodies {
   // ---------- керовані машини ----------
   private create(c: TrafficCar): Item {
     const m = MODELS[c.model], w = this.physics.world, { p, q } = c.pose, van = m.height > 2, h = m.height, l = m.length, b = m.width;
-    const body = w.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(p.x, p.y, p.z).setRotation(q).setGravityScale(0).setCanSleep(false).setCcdEnabled(true)
+    const body = w.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(p.x, p.y, p.z).setRotation(q).setGravityScale(0).setCanSleep(c.mode === 'parked').setCcdEnabled(c.mode !== 'parked')
       .setAdditionalMassProperties(m.mass, { x: 0, y: h * 0.33, z: 0.05 }, { x: (m.mass * (l * l + h * h)) / 13, y: (m.mass * (l * l + b * b)) / 13, z: (m.mass * (b * b + h * h)) / 11 }, { x: 0, y: 0, z: 0, w: 1 }));
     const it: Item = { car: c, body, colliders: [], ctrl: null, lin: ZERO, ang: ZERO, strain: 0, settled: false };
     const add = (hx: number, y0: number, y1: number, z0: number, z1: number) => {
@@ -86,7 +110,8 @@ export class TrafficBodies {
     if (van) add(b / 2, 0.3, h - 0.05, -l / 2, l / 2 - 0.35);
     else { add(b / 2, 0.24, h * 0.62, -l / 2, l / 2); add(b * 0.36, h * 0.62, h - 0.03, -l * 0.36, l * 0.16); }
     this.items.set(c.id, it);
-    if (c.mode !== 'drive') this.loosen(it);
+    if (c.mode === 'parked') { this.groups(it, GROUP.wreck); it.settled = true; body.setLinearDamping(4); body.setAngularDamping(4); body.sleep(); }
+    else if (c.mode !== 'drive') this.loosen(it);
     return it;
   }
 

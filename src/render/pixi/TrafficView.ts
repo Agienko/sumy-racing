@@ -1,14 +1,15 @@
 import { BatchedMesh3D, FlatMaterial, Geometry3D, getAttributeData, Matrix4, Mesh3D, Model3D, Quaternion, RenderPassBit } from '@pixi/3d';
 import type { BaseMaterial3D, Container3D, Material3D, Scene3DSource } from '@pixi/3d';
 import { BufferImageSource, Texture } from 'pixi.js';
-import { MODELS } from '../../config/traffic.ts';
+import { MODELS, PARKED } from '../../config/traffic.ts';
+import { TROLLEY as T } from '../../config/trolley.ts';
 import type { Dent } from '../../core/damage.ts';
 import { axisAngle, mul, rotate } from '../../core/types.ts';
 import type { FrameState } from '../api.ts';
 import { crumple } from './crumple.ts';
 
 /** Місць у пакеті: машини, їхні колеса, тіні під ними */
-const CARS = 34, WHEELS = CARS, SHADES = CARS * 5, FLIP = axisAngle(0, 1, 0, Math.PI);
+const CARS = 34 + PARKED.loose, WHEELS = CARS, SHADES = CARS * 5, RODS = CARS * 6, TROLLEYS = 10, FLIP = axisAngle(0, 1, 0, Math.PI);
 export const linear = (c: number): number => { const v = c / 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
 
 interface Soft { geometry: Geometry3D; pos: Float32Array; nrm: Float32Array; rest: Float32Array }
@@ -22,13 +23,16 @@ export class TrafficView {
   private readonly byId = new Map<number, number>();
   private readonly m = new Matrix4(); private readonly q = new Quaternion(); private readonly p = { x: 0, y: 0, z: 0 }; private readonly s = { x: 1, y: 1, z: 1 };
   private time = 0;
+  private readonly height: (x: number, z: number) => number;
+  private rods = 0;
 
-  constructor(source: Scene3DSource, material: Material3D, world: Container3D, reflectPass: string) {
+  constructor(source: Scene3DSource, material: Material3D, world: Container3D, reflectPass: string, height: (x: number, z: number) => number) {
+    this.height = height;
     const model = new Model3D({ source }), take = (name: string): Geometry3D => { const n = model.getChildByLabel(name, true) as Container3D | null, m = n && first(n); if (!m) throw new Error(`Немає моделі ${name}`); return m.geometry as Geometry3D; };
     this.bodies = MODELS.map((k) => take(k.name));
     const wheel = take('wheel');
     const passes = RenderPassBit.OPAQUE | RenderPassBit.SHADOW | passBit(wheel, material, reflectPass);
-    this.batch = new BatchedMesh3D({ size: CARS * 6, label: 'traffic', parent: world, instanceData: { paint: { value: [1, 1, 1, 1], type: 'vec4<f32>' }, lamps: { value: [0, 0, 0, 0], type: 'vec4<f32>' } } });
+    this.batch = new BatchedMesh3D({ size: RODS + TROLLEYS * 2, label: 'traffic', parent: world, instanceData: { paint: { value: [1, 1, 1, 1], type: 'vec4<f32>' }, lamps: { value: [0, 0, 0, 0], type: 'vec4<f32>' } } });
     const shade = shadeGeometry(), dark = shadeMaterial();
     const set = (i: number, g: Geometry3D, mat: BaseMaterial3D, pass: number) => { this.batch.setGeometryAt(i, g); this.batch.setMaterialAt(i, mat); this.batch.setPassesAt(i, pass); this.batch.setVisibleAt(i, false); };
     for (let i = 0; i < CARS; i++) {
@@ -36,6 +40,8 @@ export class TrafficView {
       for (let w = 0; w < 4; w++) set(WHEELS + i * 4 + w, wheel, material, passes);
       set(SHADES + i, shade, dark, RenderPassBit.TRANSPARENT);
     }
+    const rod = rodGeometry();
+    for (let i = RODS; i < RODS + TROLLEYS * 2; i++) set(i, rod, material, RenderPassBit.OPAQUE | RenderPassBit.SHADOW);
   }
 
   private show(i: number, on: boolean): void { this.batch.setVisibleAt(i, on); this.batch.setVisibleAt(SHADES + i, on); for (let w = 0; w < 4; w++) this.batch.setVisibleAt(WHEELS + i * 4 + w, on); }
@@ -77,7 +83,19 @@ export class TrafficView {
     this.batch.setMatrixAt(i, this.m.compose(p, this.q, s));
   }
 
+  /** Штанги від даху до дротів: у повороті вони відхиляються вбік, бо кінці лишаються на дроті */
+  private raise(c: FrameState['traffic'][number], from: number): void {
+    const { p, q } = c.pose, h = c.hook;
+    for (const [k, side] of [[0, 1], [1, -1]]) {
+      const o = rotate(q, { x: side * T.base.half, y: T.base.y, z: T.base.z }), a = { x: p.x + o.x, y: p.y + o.y, z: p.z + o.z }, r = rotate(q, { x: side * T.base.half * 1.6, y: T.rest.y, z: T.rest.z });
+      const b = h ? { x: h.x + h.uz * side * T.gap, y: this.height(h.x, h.z) + h.h - 0.04, z: h.z - h.ux * side * T.gap } : { x: p.x + r.x, y: p.y + r.y, z: p.z + r.z };
+      const x = b.x - a.x, y = b.y - a.y, z = b.z - a.z, l = Math.hypot(x, y, z) || 1;
+      this.put(from + k, a.x, a.y, a.z, mul(axisAngle(0, 1, 0, Math.atan2(x, z)), axisAngle(1, 0, 0, -Math.asin(y / l))), 1, 1, l);
+    }
+  }
+
   update(f: FrameState): void {
+    let rods = 0;
     this.time += f.dt;
     const alive = new Set(f.traffic.map((c) => c.id)), on = this.time % 0.8 < 0.42 ? 1 : 0;
     this.slots.forEach((s, i) => { if (s && !alive.has(s.id)) this.free(i); });
@@ -92,10 +110,13 @@ export class TrafficView {
         if (!left) r = mul(r, FLIP);
         this.put(WHEELS + i * 4 + w, p.x + o.x, p.y + o.y, p.z + o.z, r, m.radius, m.radius, m.radius);
       }
+      if (m.route === 'wire' && rods < TROLLEYS * 2) { this.raise(c, RODS + rods); for (const k of [0, 1]) if (rods + k >= this.rods) { this.batch.setVisibleAt(RODS + rods + k, true); this.batch.setInstanceDataAt(RODS + rods + k, 'lamps', 0, 0, 0, 0); } rods += 2; }
       const up = rotate(q, { x: 0, y: 0.035, z: 0 }), flat = up.y > 0.03;
       this.put(SHADES + i, p.x + up.x, p.y + up.y, p.z + up.z, q, flat ? m.width / 2 + 0.35 : 0, 1, flat ? m.length / 2 + 0.35 : 0);
-      this.batch.setInstanceDataAt(i, 'lamps', c.braking ? 1 : 0, c.blink > 0 ? on : 0, c.blink < 0 || c.blink === 2 ? on : 0, 0);
+      this.batch.setInstanceDataAt(i, 'lamps', c.braking ? 1 : 0, c.blink > 0 ? on : 0, c.blink < 0 || c.blink === 2 ? on : 0, c.dark ? 1 : 0);
     }
+    for (let i = rods; i < this.rods; i++) this.batch.setVisibleAt(RODS + i, false);
+    this.rods = rods;
     for (const d of f.trafficDents) this.dent(d.id, d.dent);
   }
 }
@@ -104,6 +125,14 @@ export class TrafficView {
 export function passBit(geometry: Geometry3D, material: Material3D, pass: string): number {
   const probe = new Mesh3D({ geometry, material, castShadow: false }), base = probe.renderPassMask; probe.enablePass(pass);
   const bit = probe.renderPassMask & ~base; probe.destroy(); return bit;
+}
+
+/** Штанга завдовжки 1 уздовж +z: труба, що тоншає, і струмознімач на кінці. UV = чорна зона trafficBit */
+function rodGeometry(): Geometry3D {
+  const N = 6, pos: number[] = [], nrm: number[] = [], uvs: number[] = [], idx: number[] = [];
+  const rings = [[0.034, 0], [0.034, 0.12], [0.022, 0.975], [0.04, 0.978], [0.04, 1.004], [0, 1.005]];
+  rings.forEach(([r, z], j) => { for (let i = 0; i <= N; i++) { const a = (i / N) * Math.PI * 2; pos.push(Math.cos(a) * r, Math.sin(a) * r, z); nrm.push(Math.cos(a), Math.sin(a), 0); uvs.push(2.5 / 16, 0.5); if (j && i) { const k = j * (N + 1) + i, m = k - N - 1; idx.push(m - 1, m, k, m - 1, k, k - 1); } } });
+  return new Geometry3D({ positions: new Float32Array(pos), normals: new Float32Array(nrm), uvs: new Float32Array(uvs), indices: new Uint32Array(idx) });
 }
 
 export const shadeGeometry = (): Geometry3D => new Geometry3D({ positions: new Float32Array([-1, 0, -1, 1, 0, -1, 1, 0, 1, -1, 0, 1]), normals: new Float32Array([0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0]), uvs: new Float32Array([0, 0, 1, 0, 1, 1, 0, 1]), indices: new Uint32Array([0, 2, 1, 0, 3, 2]) });

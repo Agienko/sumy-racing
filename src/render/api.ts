@@ -1,16 +1,28 @@
+import type { Hook } from '../traffic/Overhead.ts';
 import type { DamageFrame, Dent } from '../core/damage.ts';
+import type { Part } from '../band/score.ts';
 import type { Level, MiniMapData, Pose, Vec3 } from '../core/types.ts';
 
 /** Межа між грою та рушієм. Гра знає лише цей файл, тому Pixi можна замінити на Three.js. */
 export interface CameraState { eye: Vec3; target: Vec3; fov: number }
 
 /** Машина потоку. pose: нуль на дорозі, ніс уздовж +z */
-export interface TrafficFrame { id: number; model: number; paint: number; pose: Pose; spin: number; steer: number; braking: boolean; /** -1 праворуч, 0, 1 ліворуч, 2 аварійка */ blink: number }
+export interface TrafficFrame { id: number; model: number; paint: number; pose: Pose; spin: number; steer: number; braking: boolean; /** -1 праворуч, 0, 1 ліворуч, 2 аварійка */ blink: number; /** Без водія: вогні погашені */ dark?: boolean; /** Лише тролейбус: де штанги торкаються дротів; null = опущені */ hook?: Hook | null }
+
+/** Рухи понад звичну ходу: музиканти й слухачі. Метри від ніг людини: x = ліворуч, z = вперед */
+export interface Act {
+  /** Де долоні; null = рука рухається сама */
+  left: Vec3 | null; right: Vec3 | null;
+  /** Кінчики барабанних паличок */
+  tips?: [Vec3, Vec3];
+  /** Сидить 0..1; кивок і нахил уперед, рад; зсув убік на метр зросту; пружинить коліньми 0..1 */
+  sit: number; nod: number; lean: number; sway: number; bounce: number;
+}
 
 /** Перехожий: ноги в (x, y, z), обличчям туди, куди дивиться yaw (0 = +z). Усі частки 0..1 */
-export interface PersonFrame { id: number; figure: number; seed: number; x: number; y: number; z: number; yaw: number; /** Фаза кроку, рад */ phase: number; stride: number; leap: number; crouch: number }
+export interface PersonFrame { id: number; figure: number; seed: number; x: number; y: number; z: number; yaw: number; /** Фаза кроку, рад */ phase: number; stride: number; leap: number; crouch: number; act?: Act; /** Музикант зі своїм інструментом */ gear?: Part }
 
-export interface MenuFrame { title: string; subtitle: string | null; items: { label: string; /** Значення, яке гортають стрілками */ value: string | null }[]; selected: number; /** Чи показати підказки з керування */ keys: boolean }
+export interface MenuFrame { title: string; subtitle: string | null; items: { label: string; /** Значення, яке гортають стрілками */ value: string | null }[]; selected: number; /** Чи показати підказки з керування */ keys: boolean; /** Замість рядків карта на весь екран; її кнопка «Назад» = рядок 0 */ map: boolean }
 
 export interface FrameState {
   dt: number;
@@ -24,6 +36,8 @@ export interface FrameState {
   speedKmh: number;
   damage: DamageFrame;
   traffic: readonly TrafficFrame[];
+  /** Припарковані, яких ніхто не чіпав: near дає тих, хто ближче за r; version змінюється, коли хтось зник або повернувся */
+  parked: { version: number; near(x: number, z: number, r: number): readonly { model: number; paint: number; pose: Pose }[] };
   people: readonly PersonFrame[];
   /** Нові вм'ятини на машинах потоку */
   trafficDents: readonly { id: number; dent: Dent }[];
