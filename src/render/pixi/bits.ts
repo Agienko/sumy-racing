@@ -1,4 +1,5 @@
 import type { ShaderBit } from '@pixi/3d';
+import { glsl, wgsl } from './water.ts';
 
 /**
  * Власні шейдерні вставки. Кожна написана двічі: WGSL для WebGPU та GLSL для WebGL2.
@@ -150,24 +151,29 @@ export const probeBit: ShaderBit = {
  * Машини потоку: один матеріал на всі. Зону (фарба, скло, фари, ліхтарі) задає UV.x, порядок ZONES у tools/blender/traffic.py.
  * instance.paint = колір, instance.lamps = гальма, лівий і правий поворотник, w = 1: стоїть без водія, вогні погашені.
  */
-const trafficCode = (uv: string, v3: string, let_: string) => `{
-    ${let_ === 'let' ? 'let' : 'int'} zone = ${let_ === 'let' ? 'i32' : 'int'}(${uv}.x * 16.0);
-    if (zone == 0) { albedo = instance.paint.rgb; metallic = 0.25; roughness = 0.3; }
-    else if (zone == 1) { albedo = ${v3}(0.012, 0.016, 0.018); roughness = 0.05; }
-    else if (zone == 2) { albedo = ${v3}(0.014); roughness = 0.75; }
-    else if (zone == 3) { albedo = ${v3}(0.30, 0.31, 0.33); metallic = 0.8; roughness = 0.35; }
-    else if (zone == 4) { albedo = ${v3}(0.8); roughness = 0.15; emissive += ${v3}(3.4, 2.75, 1.75) * (1.0 - instance.lamps.w); }
-    else if (zone == 5) { albedo = ${v3}(0.20, 0.004, 0.003); roughness = 0.2; emissive += ${v3}(1.0, 0.02, 0.01) * mix(0.35, 3.6, instance.lamps.x) * (1.0 - instance.lamps.w); }
-    else if (zone == 6 || zone == 7) { albedo = ${v3}(0.42, 0.11, 0.005); roughness = 0.2; emissive += ${v3}(4.2, 1.35, 0.06) * (zone == 6 ? instance.lamps.y : instance.lamps.z); }
-    else if (zone == 8) { albedo = ${v3}(0.7); roughness = 0.5; }
-    else if (zone == 10) { albedo = ${v3}(0.74, 0.73, 0.68); roughness = 0.35; }
-    else { albedo = ${v3}(0.6); metallic = 0.95; roughness = 0.15; }
+const trafficCode = `{
+    f zone = floor($vUV.x * 16.0); v2 at = vec2(clamp((fract($vUV.x * 16.0) - 0.05) / 0.9, 0.0, 1.0), clamp($vUV.y, 0.0, 1.0));   // at = місце на фарі, ліхтарі чи номері
+    f pick = floor(fract(dot(instance.paint.rgb, vec3(17.31, 43.77, 71.13)) + instance.paint.a * 0.618) * 8.0);
+    v3 number = samplePlates((vec2(floor(pick / 4.0), pick - floor(pick / 4.0) * 4.0) + at) * vec2(0.5, 0.25)).rgb;
+    f round = length((at - vec2(0.5, 0.5)) * vec2(1.5, 1.0)); f lens = 1.0 - smoothstep(0.30, 0.40, round); f rib = 0.85 + 0.15 * sin(at.x * 75.0);
+    f gap = smoothstep(0.02, 0.05, abs(at.y - 0.52)) * smoothstep(0.0, 0.05, at.x) * smoothstep(0.0, 0.05, 1.0 - at.x) * smoothstep(0.0, 0.07, at.y) * smoothstep(0.0, 0.07, 1.0 - at.y);
+    if (zone < 0.5) { albedo = instance.paint.rgb; metallic = 0.25; roughness = 0.3; }
+    else if (zone < 1.5) { albedo = vec3(0.012, 0.016, 0.018); roughness = 0.05; }
+    else if (zone < 2.5) { albedo = vec3(0.014, 0.014, 0.014); roughness = 0.75; }
+    else if (zone < 3.5) { albedo = vec3(0.30, 0.31, 0.33); metallic = 0.8; roughness = 0.35; }
+    else if (zone < 4.5) { albedo = mix(vec3(0.32, 0.33, 0.35) * rib, vec3(0.85, 0.85, 0.83), lens); metallic = 0.6 * (1.0 - lens); roughness = 0.15; emissive += vec3(3.4, 2.75, 1.75) * (0.16 + 1.7 * lens) * (1.0 - instance.lamps.w); }
+    else if (zone < 5.5) { albedo = vec3(0.20, 0.004, 0.003) * (0.3 + 0.7 * gap); roughness = 0.2; emissive += vec3(1.0, 0.02, 0.01) * mix(0.42, 4.2, instance.lamps.x) * (1.0 - instance.lamps.w) * gap * rib * mix(1.0, 0.45, step(0.52, at.y) * step(0.55, at.x)); }
+    else if (zone < 7.5) { albedo = vec3(0.42, 0.11, 0.005); roughness = 0.2; emissive += vec3(4.2, 1.35, 0.06) * mix(instance.lamps.y, instance.lamps.z, step(6.5, zone)); }
+    else if (zone < 8.5) { albedo = number; roughness = 0.5; }
+    else if (zone > 9.5 && zone < 10.5) { albedo = vec3(0.74, 0.73, 0.68); roughness = 0.35; }
+    else { albedo = vec3(0.62, 0.62, 0.63); metallic = 1.0; roughness = 0.08; }
   }`;
 export const trafficBit: ShaderBit = {
   name: 'sumyTraffic',
+  textures: ['plates'],
   bindings: { instance: { paint: 'vec4<f32>', lamps: 'vec4<f32>' } },
-  gpu: { fragment: { material: trafficCode('input.vUV', 'vec3<f32>', 'let').replace('(zone == 6 ? instance.lamps.y : instance.lamps.z)', 'select(instance.lamps.z, instance.lamps.y, zone == 6)') } },
-  gl: { fragment: { material: trafficCode('vUV', 'vec3', 'int') } },
+  gpu: { fragment: { material: wgsl(trafficCode) } },
+  gl: { fragment: { material: glsl(trafficCode) } },
 };
 
 /**

@@ -36,6 +36,7 @@ export class Menu {
     if (this.screen === 'settings') return [
       { label: 'Якість', value: s.quality === 'auto' ? `авто (зараз ${QUALITY[this.level()].name})` : QUALITY[s.quality].name, run: (d) => { s.turnQuality(d || 1); this.changed(); } },
       { label: 'Гучність', value: s.volume ? `${s.volume * 10}%` : 'без звуку', run: (d) => { s.turnVolume(d || (s.volume === 10 ? -10 : 1)); this.changed(); } },
+      { label: 'Розмиття на швидкості', value: s.blur ? 'увімкнено' : 'вимкнено', run: () => { s.turnBlur(); this.changed(); } },
       { label: 'Назад', run: () => this.back() },
     ];
     if (this.screen === 'map') return [{ label: 'Назад', run: () => this.back() }];

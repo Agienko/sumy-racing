@@ -22,11 +22,11 @@ export class Scatter {
 
   begin(): void { this.used.fill(0); }
 
-  put(kind: number, x: number, y: number, z: number, turn: number, scale = 1): void {
+  put(kind: number, x: number, y: number, z: number, turn: number, scale = 1, tall = 1): void {
     const n = this.used[kind];
     if (n >= this.room[kind]) return;
     this.used[kind] = n + 1;
-    const { p, s } = this; p.x = x; p.y = y; p.z = z; s.x = s.y = s.z = scale;
+    const { p, s } = this; p.x = x; p.y = y; p.z = z; s.x = s.z = scale; s.y = scale * tall;
     this.q.set(0, Math.sin(turn / 2), 0, Math.cos(turn / 2));
     this.batch.setMatrixAt(this.from[kind] + n, this.m.compose(p, this.q, s));
   }

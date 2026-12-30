@@ -12,6 +12,13 @@ import { crumple } from './crumple.ts';
 const CARS = 34 + PARKED.loose, WHEELS = CARS, SHADES = CARS * 5, RODS = CARS * 6, TROLLEYS = 10, FLIP = axisAngle(0, 1, 0, Math.PI);
 export const linear = (c: number): number => { const v = c / 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
 
+/** Лак лежить лише на фарбі: UV.x вибирає зону (ZONES у tools/blender/traffic.py), зона 0 = фарба */
+export function lacquer(): Texture {
+  const data = new Uint8Array(16 * 4).fill(255);
+  for (let i = 1; i < 16; i++) data[i * 4] = 0;
+  return new Texture({ source: new BufferImageSource({ resource: data, width: 16, height: 1, format: 'rgba8unorm', scaleMode: 'nearest', alphaMode: 'no-premultiply-alpha' }) });
+}
+
 interface Soft { geometry: Geometry3D; pos: Float32Array; nrm: Float32Array; rest: Float32Array }
 interface Slot { id: number; model: number; soft: Soft | null }
 

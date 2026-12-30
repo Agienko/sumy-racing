@@ -255,10 +255,37 @@ class Stage:
 WARM = np.array([1, .62, .36]) * .9; srgb = lambda x: np.where(x <= .0031308, x * 12.92, 1.055 * np.power(np.clip(x, 1e-8, 1), 1 / 2.4) - .055)
 gm, bm = (.13, .13, .10), (.46, .42, .35)
 def deck_faces(uv):
+    """Палуби мостів для запікання. Біля берега земля буває вищою за палубу; палуба й земля мають спільне місце в карті світла,
+    і закопана палуба записала б туди чорноту. Тому її дрібнимо до ~1,5 м і піднімаємо над землею."""
     v, f, l = [], [], []
     for d in D['decks']:
-        for tr in tess([[(*p, 0) for p in d['outline']]]): q = [d['outline'][i] for i in tr]; q = q if (q[1][0] - q[0][0]) * (q[2][1] - q[0][1]) - (q[1][1] - q[0][1]) * (q[2][0] - q[0][0]) > 0 else q[::-1]; n = len(v); v += [(*p, float(deckZ(d, *p)) + .1) for p in q]; f.append((n, n + 1, n + 2)); l += [tuple(uv(np.array([p]))[0]) for p in q]
+        todo = []
+        for tr in tess([[(*p, 0) for p in d['outline']]]): q = [d['outline'][i] for i in tr]; todo.append(q if (q[1][0] - q[0][0]) * (q[2][1] - q[0][1]) - (q[1][1] - q[0][1]) * (q[2][0] - q[0][0]) > 0 else q[::-1])
+        while todo:
+            q = todo.pop(); L, i = max((math.dist(q[i], q[(i + 1) % 3]), i) for i in range(3))
+            if L > 1.5: a, b, c = q[i], q[(i + 1) % 3], q[(i + 2) % 3]; m = ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2); todo += [[a, m, c], [m, b, c]]; continue
+            n = len(v); v += [(*p, max(float(deckZ(d, *p)), H(p)) + .1) for p in q]; f.append((n, n + 1, n + 2)); l += [tuple(uv(np.array([p]))[0]) for p in q]
     return v, f, l
+def clean(a, atlas):
+    """Прибирає зерно запікання зі стін і дахів: згладжує в межах свого прямокутника, тож сусіди не змішуються.
+    Затулені місця (чорні) не чіпає й не домішує; різкі межі світла береже вага за яскравістю."""
+    out = a.copy(); R = 6; off = [(i, j, math.exp(-(i * i + j * j) / 18)) for i in range(-R, R + 1) for j in range(-R, R + 1) if i * i + j * j <= R * R]
+    def around(q, w, guide=None):
+        P = lambda x: np.pad(x, ((R, R), (R, R)) + ((0, 0),) * (x.ndim - 2)); h, k = w.shape; Q, M = P(q), P(w); G = None if guide is None else P(guide); s, n = np.zeros_like(q), np.zeros_like(w)
+        for i, j, g in off:
+            c = np.s_[R + i:R + i + h, R + j:R + j + k]; e = M[c] * g
+            if G is not None: e = e * np.exp(-((G[c] - guide) / .22) ** 2)
+            s += Q[c] * e[..., None]; n += e
+        return s / np.maximum(n, 1e-6)[..., None]
+    for r in atlas.rects:
+        box = np.s_[r['y']:r['y'] + r['h'], atlas.ox + r['x']:atlas.ox + r['x'] + r['w']]; q = a[::-1][box]; m = (q.max(-1) > .004).astype(np.float32)
+        if m.sum() < 9: continue
+        soft = around(q, m); out[::-1][box] = np.where(m[..., None] > 0, around(q, m, np.log(soft.mean(-1) + .01)), q)
+    return out
+def load(name):
+    im = bpy.data.images.load(os.path.join(OUT, name + '.png')); im.colorspace_settings.name = 'Non-Color'; w, h = im.size; a = np.empty(w * h * 4, np.float32); im.pixels.foreach_get(a); bpy.data.images.remove(im)
+    a = a.reshape(h, w, 4)[::-1, :, :3]; a = np.where(a <= .04045, a / 12.92, ((a + .055) / 1.055) ** 2.4)
+    a[..., 0] = np.where(a[..., 0] > .98, np.maximum(a[..., 0], a[..., 1] * 1.5), a[..., 0]); return a   # червоне зрізалося першим: без цього біля ламп стіна зеленіла б
 def target_mesh(rect, uv, proxy, atlasuv):
     """Ціль запікання: земля rect, палуби мостів, будинки"""
     v, t = grid(rect, .06, True); l = uv(v[t.ravel(), :2]); v, f, l = v.tolist(), t.tolist(), l.tolist()
@@ -330,7 +357,7 @@ if BASE:
     st = Stage(city.glow); st.focus((VX0, VY0, VX1, VY1), 0, None); o = target_mesh((VX0, VY0, VX1, VY1), uv, city.proxy, atlas.uv); skirt_mesh(city.skirts); st.target(o, W, Hh); log('scene', len(st.lights), 'lights')
     P = {}
     for n, a in (('sky', (1, 0, 0, True, True, SPP)), ('lamps', (0, 1, 0, True, True, SPP)), ('bounce', (0, 0, 1, False, True, SPP)), ('sun', (0, 0, 1, True, False, 32))): P[n] = st.bake(*a); log(n, 'p99 %.2f' % np.percentile(P[n], 99))
-    tot = P['sky'] + P['lamps'] + P['bounce'] * WARM; S = level['lightScale'] if 'keep' in argv else float(np.clip(np.percentile(tot, 99.8), 1.5, 4)); textures.save(bpy, OUT, 'base_light', srgb(np.clip(tot / S, 0, 1))); textures.save(bpy, OUT, 'base_sun', srgb(np.clip(P['sun'], 0, 1)))
+    tot = clean(P['sky'] + P['lamps'] + P['bounce'] * WARM, atlas); S = level['lightScale'] if 'keep' in argv else float(np.clip(np.percentile(tot, 99.8), 1.5, 4)); textures.save(bpy, OUT, 'base_light', srgb(np.clip(tot / S, 0, 1))); textures.save(bpy, OUT, 'base_sun', srgb(np.clip(P['sun'], 0, 1)))
     # проба для рухомих об'єктів: світло ліхтарів (RGB) і сонце (A), 1 піксель на 2 м
     pw, ph = 1024, 1024; dn = lambda a: (lambda q: (q[::2, ::2] + q[1::2, ::2] + q[::2, 1::2] + q[1::2, 1::2]) / 4)(a[:, :S0]); px, py = np.meshgrid(VX0 + (np.arange(pw) + .5) * 2, VY0 + 2048 - (np.arange(ph) + .5) * 2); NL = (LAND.normal(px, py) @ np.array(sun_dir))[..., None]
     la, su = dn(P['lamps']), dn(P['sun']).mean(-1, keepdims=True) / np.maximum(NL, .06); PS = 2.0; np.clip(np.concatenate([np.sqrt(np.clip(la / PS, 0, 1)), np.clip(su, 0, 1)], -1) * 255, 0, 255).astype(np.uint8).tofile(os.path.join(OUT, 'probe.bin'))
@@ -381,6 +408,7 @@ for ti, tj in names:
         if len(t): n = len(lv) // 2; lv += [int(e) for p in v for e in (round((p[0] - x0) * 100), round((p[1] - y0) * 100))]; li += (ccw(v, t).ravel() + n).tolist()
     json.dump(dict(x=x0, z=-y0, land=dict(v=lv, i=li), kerbs=kerbs, walls=walls, rails=rails, solid=dict(v=[e for p in solid['v'] for e in p], i=[e for p in solid['i'] for e in p])), open(os.path.join(OUT, name + '.json'), 'w'), separators=(',', ':'))
     log(name, 'hi', sum(g.tris for c in city.hi.values() for g in c.values()), 'ground', sum(g.tris for g in ground.values()), 'atlas shrink %.2f used %.2f' % (k, atlas.used), 'city MB %.1f' % (size / 1e6))
+    if 'clean' in argv: textures.save(bpy, OUT, name + '_light', srgb(clean(load(name + '_light'), atlas))); log(name, 'cleaned'); continue
     if 'models' in argv: continue
     if not st: st = Stage([]); mesh('O', *proxyAll, None, [mat('o', bm)]); skirt_mesh(skirtsAll); v, t = grid((VX0, VY0, VX1, VY1), -.25, True); mesh('L', v, t, None, [mat('l', gm)])
     base_spots = st.spots; st.spots = base_spots + [(*p, 46, (1, .64, .32), .4) for p in city.glow] + dark; st.focus(rect, 60, [(ti + a, tj + b) for a in (-1, 0, 1) for b in (-1, 0, 1)]); st.spots = base_spots
@@ -389,4 +417,4 @@ for ti, tj in names:
     hide = [i for i in range(len(pf)) if home(c[2 * i], c[2 * i + 1]) == (ti, tj) and nearplay((math.floor(c[2 * i] / CE), math.floor(c[2 * i + 1] / CE)))]
     bpy.data.objects.remove(keep); hs = set(hide); mesh('O', pv, [q for i, q in enumerate(pf) if i not in hs], None, [mat('o', bm)])
     o = target_mesh(rect, uv, city.proxy, atlas.uv); st.target(o, W, GS); lit = st.bake(1, 1, 0, True, True, max(SPP, 256) if dark else SPP); bounce = st.bake(0, 0, 1, False, True, SPP); sun = st.bake(0, 0, 1, True, False, 24)
-    textures.save(bpy, OUT, name + '_light', srgb(np.clip((lit + bounce * WARM) / SCALE_L, 0, 1))); textures.save(bpy, OUT, name + '_sun', srgb(np.clip(sun, 0, 1))); bpy.data.objects.remove(o); bpy.data.images.remove(st.im); log(name, 'baked', len(st.lights), 'lights')
+    textures.save(bpy, OUT, name + '_light', srgb(np.clip(clean(lit + bounce * WARM, atlas) / SCALE_L, 0, 1))); textures.save(bpy, OUT, name + '_sun', srgb(np.clip(sun, 0, 1))); bpy.data.objects.remove(o); bpy.data.images.remove(st.im); log(name, 'baked', len(st.lights), 'lights')

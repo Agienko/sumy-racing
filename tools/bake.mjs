@@ -1,14 +1,15 @@
 /**
  * Рахує місто в Blender: спершу спрощене цілком, потім блоки кількома процесами.
- *   node tools/bake.mjs [семпли=64] [models] [tiles=0_0,1_0] [rest] [jobs=1] [pause=6] [base] [notex] [keep]
+ *   node tools/bake.mjs [семпли=64] [models] [tiles=0_0,1_0] [rest] [jobs=1] [pause=6] [base] [notex] [keep] [clean]
  * Кожен блок рахує окремий процес із низьким пріоритетом і паузою після нього, щоб комп'ютером можна було користуватися. rest: лише блоки, яких ще немає.
  * keep: лишити масштаб яскравості попереднього запікання, щоб можна було перерахувати base і лише змінені блоки.
+ * clean: лише прибрати зерно зі стін у вже готових картах світла (один раз: повторно розмиє ще дужче).
  * models: лише моделі й дані без запікання світла. tiles: лише ці блоки (спрощене місто вже має бути готове).
  */
 import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 
-const args = process.argv.slice(2), opt = (k) => args.find((a) => a.startsWith(`${k}=`))?.slice(k.length + 1), flags = args.filter((a) => /^(models|notex|keep)$/.test(a)), spp = args.find((a) => /^\d+$/.test(a)) ?? '64';
+const args = process.argv.slice(2), opt = (k) => args.find((a) => a.startsWith(`${k}=`))?.slice(k.length + 1), flags = args.filter((a) => /^(models|notex|keep|clean)$/.test(a)), spp = args.find((a) => /^\d+$/.test(a)) ?? '64';
 const BLENDER = process.env.BLENDER ?? '/Applications/Blender.app/Contents/MacOS/Blender', t0 = Date.now();
 const run = (list) => new Promise((ok, no) => {
   const p = spawn('nice', ['-n', '15', BLENDER, '-b', '--factory-startup', '--python-exit-code', '1', '-P', 'tools/blender/center.py', '--', ...list]), show = (d) => { for (const l of String(d).split('\n')) if (/^\[center|Error|error|Traceback|File "/.test(l)) console.log(((Date.now() - t0) / 1000).toFixed(0).padStart(4), l); };

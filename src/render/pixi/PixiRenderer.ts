@@ -1,7 +1,8 @@
 import { BackgroundPass, Camera3D, Container3D, DirectionalLight, Geometry3D, Material3D, Matrix4, Mesh3D, MeshPass, Model3D, Pass3D, Plane, View3D } from '@pixi/3d';
 import type { BaseMaterial3D, PassContext, RenderGraph, Scene3DSource, ShaderBit } from '@pixi/3d';
-import { BloomEffect, RenderGraphDebugger } from '@pixi/3d/extras';
+import { BloomEffect, RenderGraphDebugger, SsaoEffect } from '@pixi/3d/extras';
 import { Application, Assets, BufferImageSource, DOMAdapter, RendererType, RenderTexture, Texture } from 'pixi.js';
+import { EFFECTS } from '../../config/effects.ts';
 import { QUALITY } from '../../config/quality.ts';
 import { STREAM } from '../../config/stream.ts';
 import { fetchPacked } from '../../core/packed.ts';
@@ -18,13 +19,18 @@ import { flagBit, Flags } from './flag.ts';
 import { fallBit, filmBit, poolBit, Spray, thick } from './fountain.ts';
 import { Hud } from './Hud.ts';
 import { Particles } from './Particles.ts';
+import { SpeedBlur } from './SpeedBlur.ts';
 import { createSky } from './sky.ts';
 import { PeopleView } from './PeopleView.ts';
+import { bladeBit, flutterBit, leafToneBit, paintBit, roadBit, swayBit, wallBit } from './surface.ts';
+import { Lawn } from './Lawn.ts';
+import { RoadMarks } from './RoadMarks.ts';
+import { trafficPlates } from './carSkin.ts';
 import { flowMap, ripples, riverBit } from './river.ts';
 import { DRAW, Scatter } from './Scatter.ts';
 import type { Kind } from './Scatter.ts';
 import { ParkedView } from './ParkedView.ts';
-import { passBit, TrafficView } from './TrafficView.ts';
+import { lacquer, passBit, TrafficView } from './TrafficView.ts';
 import { createWires, poleGeometry } from './Wires.ts';
 
 const BASE = `${import.meta.env.BASE_URL}city/`;
@@ -64,6 +70,8 @@ export class PixiRenderer implements GameRenderer {
   private readonly feed: RenderTexture;
   private readonly sun = new DirectionalLight({ ...SUN, castShadow: true });
   private readonly bloom = new BloomEffect({ intensity: 0.5, radius: 0.6, threshold: 1.15 });
+  private readonly occlusion = (({ fade, ...o }) => new SsaoEffect({ ...o, fadeDistance: fade, resolution: 1 }))(EFFECTS.occlusion);
+  private readonly speedBlur = new SpeedBlur(); private blurOn = true;
   private readonly debugger: RenderGraphDebugger;
   private readonly quality: QualitySettings = { ...QUALITY[0].set };
   private readonly statics = new Set<Material3D>();
@@ -79,6 +87,9 @@ export class PixiRenderer implements GameRenderer {
   /** Розкладає дерева, ліхтарі та лампи світлофорів довкола камери */
   private scatter: (eye: Vec3, signals: readonly number[]) => void = () => {};
   private band: BandView | null = null; private flags: Flags | null = null;
+  private marks: RoadMarks | null = null; private lawn!: Lawn;
+  /** Висота землі для шейдера: де низ стіни. x0, z0, 1/розмір; найнижче й перепад */
+  private landBox = [0, 0, 1, 0]; private landHigh = [0, 0, 0, 0];
   private scatterAt: { x: number; z: number } | null = null; private lampsWere = '';
   private car!: CarView;
   private traffic!: TrafficView; private parked!: ParkedView; private people!: PeopleView;
@@ -145,19 +156,19 @@ export class PixiRenderer implements GameRenderer {
   /** Матеріали нерухомого міста із запеченим світлом. Земля й будинки блоку беруть світло з однієї картинки. */
   private baked(light: Texture, sun: Texture): Record<string, Material3D> {
     const t = this.look, scale = this.level.lightScale;
-    const make = (o: Mat, wet?: { wetness: number; puddleBias: number; shine: number }, look: { bright?: number; sky?: number } = {}, moving?: ShaderBit) => {
+    const make = (o: Mat, wet?: { wetness: number; puddleBias: number; shine: number }, look: { bright?: number; sky?: number } = {}, moving?: ShaderBit, skin?: { bit: ShaderBit; textures?: Record<string, Texture>; data?: object }) => {
       const m = new Material3D({
-        metallic: 0, roughness: 0.85, vertexColors: true, ...o, extraBits: [bakedBit, ...(wet ? [wetBit] : []), ...(moving ? [moving] : [])],
-        textures: { bakedLight: { texture: light, uvSet: 1 }, bakedSun: { texture: sun, uvSet: 1 }, ...(wet ? { puddles: t.puddles, mirror: this.feed } : {}), ...(moving === riverBit ? { flowMap: t.flow, ripples: t.ripples } : {}) },
+        metallic: 0, roughness: 0.85, vertexColors: true, ...o, extraBits: [bakedBit, ...(skin ? [skin.bit] : []), ...(wet ? [wetBit] : []), ...(moving ? [moving] : [])],
+        textures: { bakedLight: { texture: light, uvSet: 1 }, bakedSun: { texture: sun, uvSet: 1 }, ...(wet ? { puddles: t.puddles, mirror: this.feed } : {}), ...(moving === riverBit ? { flowMap: t.flow, ripples: t.ripples } : {}), ...skin?.textures },
       } as Mat);
-      Object.assign(m.data, { bakedScale: scale * (look.bright ?? 1), sky: look.sky ?? 0, carSpot: [0, 9999, 0, 1], carGround: 0, ...(wet ? { ...wet, mirrorOn: this.quality.mirror ? 1 : 0, mirrorPlane: [0, 1, 0, 0] } : {}) });
+      Object.assign(m.data, { bakedScale: scale * (look.bright ?? 1), sky: look.sky ?? 0, carSpot: [0, 9999, 0, 1], carGround: 0, ...(wet ? { ...wet, mirrorOn: this.quality.mirror ? 1 : 0, mirrorPlane: [0, 1, 0, 0] } : {}), ...skin?.data });
       this.statics.add(m);
       if (wet) this.wet.add(m);
       if (moving) { m.data.flow = this.flow; if (moving === riverBit) m.data.flowBox = [this.level.probe.x0, this.level.probe.z0, 1 / this.level.probe.size, 0]; this.flowing.add(m); }
       return m;
     };
     return {
-      road: make({ baseColorTexture: t.asphalt, normalTexture: t.asphalt_n, normalScale: 0.7 }, { wetness: 1, puddleBias: PUDDLES, shine: SHINE }),
+      road: make({ baseColorTexture: t.asphalt, normalTexture: t.asphalt_n, normalScale: 0.7 }, { wetness: 1, puddleBias: PUDDLES, shine: SHINE }, {}, undefined, { bit: roadBit, textures: { wear: t.wear } }),
       plaza: make({ baseColorTexture: t.paving, normalTexture: t.paving_n, normalScale: 0.8 }, { wetness: 0.85, puddleBias: PUDDLES, shine: SHINE }),
       walk: make({ baseColorTexture: t.asphalt, normalTexture: t.asphalt_n, normalScale: 0.5 }, { wetness: 0.8, puddleBias: PUDDLES, shine: SHINE }),
       water: make({ baseColor: 0x39433f, roughness: 0.05 }, { wetness: 1, puddleBias: 1, shine: 1 }, {}, riverBit),
@@ -171,9 +182,10 @@ export class PixiRenderer implements GameRenderer {
       kerb: make({ roughness: 0.5 }),
       tile: make({ baseColorTexture: t.tiles, roughness: 0.35 }),   // кахель підземного переходу
       lamp: make({ baseColor: 0x000000, emissive: { color: 0xffdca8, strength: 3.2 } }),
-      marking: make({ baseColor: 0xcfcfc8, roughness: 0.35 }),
+      marking: make({ baseColor: 0xcfcfc8, roughness: 0.35 }, undefined, {}, undefined, { bit: paintBit, textures: { wear: t.wear } }),
       foliage: make({ baseColorTexture: t.foliage, alphaMode: 'mask', alphaCutoff: 0.4, roughness: 1, specular: { factor: 0 } }, undefined, { bright: 1.5 }),
-      plaster: make({ baseColorTexture: t.plaster }),
+      plaster: make({ baseColorTexture: t.plaster }, undefined, {}, undefined, { bit: wallBit, textures: { bumps: t.plaster_n, streaks: t.puddles, ground: t.relief }, data: { landBox: this.landBox, landHigh: this.landHigh } }),
+      blade: make({ baseColorTexture: t.grass, roughness: 1, specular: { factor: 0.3 }, doubleSided: true }, undefined, { bright: 1.7 }, undefined, { bit: bladeBit, data: { lawn: [0, 0, 0, 0] } }),
       roof: make({ baseColorTexture: t.roof, roughness: 0.45, metallic: 0.05 }, undefined, { sky: 0.7 }),
       bronze: make({ roughness: 0.48, metallic: 0.5 }, undefined, { sky: 0.4, bright: 0.9 }),   // потемніла бронза пам'ятників
       gold: make({ roughness: 0.28, metallic: 0.55 }, undefined, { sky: 2.2, bright: 1.6 }),
@@ -190,7 +202,7 @@ export class PixiRenderer implements GameRenderer {
     if (level.splash) this.film = filmBit(level.splash);
     const atlas = (name: string) => this.texture(name, { autoGenerateMipmaps: true, maxAnisotropy: 4 });
     const M = (name: string) => Assets.load<Scene3DSource>(`${BASE}${name}.glb`);
-    const repeat = ['asphalt', 'asphalt_n', 'puddles', 'paving', 'paving_n', 'grass', 'plaster', 'roof', 'bark'], single = ['windows', 'windows_e', 'windows_r', 'foliage', 'lace', 'far'];
+    const repeat = ['asphalt', 'asphalt_n', 'puddles', 'paving', 'paving_n', 'grass', 'plaster', 'roof', 'bark', 'wear', 'plaster_n'], single = ['windows', 'windows_e', 'windows_r', 'foliage', 'lace', 'far'];
     const [light, sun, base, props, car, traffic, people, probeBytes, flowBytes, ...maps] = await Promise.all([
       this.srgb('base_light'), this.srgb('base_sun'), M('base'), M('props'), M('car'), M('traffic'), M('people'), fetchPacked(`${BASE}probe.bin`).then((r) => r.arrayBuffer()), fetchPacked(`${BASE}flow.bin`).then((r) => r.arrayBuffer()), ...repeat.map((n) => this.tile(n)), ...single.map(atlas),
     ]);
@@ -205,8 +217,13 @@ export class PixiRenderer implements GameRenderer {
     this.sun.position.set(sx * 100, sy * 100, sz * 100);
     v.root.addChild(this.sun);
     this.sun.lookAt({ x: 0, y: 0, z: 0 });
-    this.sun.shadow.cascades = 2;
-    this.sun.shadow.maxDistance = 45;
+
+    const { x0: bx, z0: bz, size } = level.probe;
+    // висота землі для шейдера: світло ліхтарів слабшає з висотою над землею, а не над рівнем Альтанки. 8 біт на перепад до 40 м = 16 см
+    const N = 512, low = Math.min(...level.terrain.y), span = Math.max(...level.terrain.y) - low, px = new Uint8Array(N * N * 4);
+    for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) { const x = bx + ((i + 0.5) / N) * size, z = bz + ((j + 0.5) / N) * size, k = (j * N + i) * 4; px[k] = Math.round(((land.street(x, z) - low) / span) * 255); px[k + 1] = [-3, 0, 3].some((a) => [-3, 0, 3].some((b) => land.below(x + a, z + b, -Infinity))) ? 255 : 0; }   // g: під цим місцем є перехід
+    const relief = this.look.relief = new Texture({ source: new BufferImageSource({ resource: px, width: N, height: N, format: 'rgba8unorm', alphaMode: 'no-premultiply-alpha' }) });
+    this.landBox = [bx, bz, 1 / size, 0]; this.landHigh = [low, span, 0, 0];
 
     // ---- спрощене місто: видно завжди, крім місць, де є докладні блоки
     const parts: FarPart[] = [], [vx0, vz0, vx1, vz1] = level.view, s = level.cell, t = level.tile;
@@ -222,23 +239,18 @@ export class PixiRenderer implements GameRenderer {
 
     // ---- рухоме й дрібне: світло з проби
     const probe = new Texture({ source: new BufferImageSource({ resource: new Uint8Array(probeBytes), width: level.probe.w, height: level.probe.h, format: 'rgba8unorm', alphaMode: 'no-premultiply-alpha' }) });
-    const { x0: bx, z0: bz, size } = level.probe;
-    // висота землі для шейдера: світло ліхтарів слабшає з висотою над землею, а не над рівнем Альтанки. 8 біт на перепад до 40 м = 16 см
-    const N = 512, low = Math.min(...level.terrain.y), span = Math.max(...level.terrain.y) - low, px = new Uint8Array(N * N * 4);
-    for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) { const x = bx + ((i + 0.5) / N) * size, z = bz + ((j + 0.5) / N) * size, k = (j * N + i) * 4; px[k] = Math.round(((land.street(x, z) - low) / span) * 255); px[k + 1] = [-3, 0, 3].some((a) => [-3, 0, 3].some((b) => land.below(x + a, z + b, -Infinity))) ? 255 : 0; }   // g: під цим місцем є перехід
-    const relief = new Texture({ source: new BufferImageSource({ resource: px, width: N, height: N, format: 'rgba8unorm', alphaMode: 'no-premultiply-alpha' }) });
-    const lit = (o: Mat, p: { probeSun?: number; sunVis?: number; leaf?: number } = {}, bits: ShaderBit[] = []) => {
-      const m = new Material3D({ ...o, extraBits: [probeBit, ...bits], textures: { probe, relief } } as Mat);
+    const lit = (o: Mat, p: { probeSun?: number; sunVis?: number; leaf?: number } = {}, bits: ShaderBit[] = [], more: Record<string, Texture> = {}) => {
+      const m = new Material3D({ ...o, extraBits: [probeBit, ...bits], textures: { probe, relief, ...more } } as Mat);
       Object.assign(m.data, { probeBox: [bx, bz, 1 / size, 1 / size], toSun: [sx, sy, sz, 0], reliefBox: [low, span, 0, 0], probeScale: level.probe.scale * 1.6, probeSun: 1, sunVis: 1, leaf: 0, ...p });
       return m;
     };
-    const leafMat = (sunVis: number) => lit({ baseColorTexture: this.look.foliage, vertexColors: true, alphaMode: 'mask', alphaCutoff: 0.4, roughness: 1, specular: { factor: 0 } }, { probeSun: 0, sunVis, leaf: 1.3 });
+    const leafMat = (sunVis: number) => lit({ baseColorTexture: this.look.foliage, vertexColors: true, alphaMode: 'mask', alphaCutoff: 0.4, roughness: 1, specular: { factor: 0 } }, { probeSun: 0, sunVis, leaf: 1.3 }, [swayBit, flutterBit, leafToneBit]);
     const leaves = [leafMat(0.04), leafMat(1)];
     const small: Record<string, BaseMaterial3D> = {
       prop: lit({ baseColor: 0xffffff, vertexColors: true, roughness: 0.55, metallic: 0.1 }),
       bulb: new Material3D({ baseColor: 0xffd9a0, emissive: { color: 0xffae55, strength: 6 } }),
       heart: lit({ baseColor: 0xffffff, vertexColors: true, roughness: 0.25, emissive: { color: 0xff2a18, strength: 0.12 } }),
-      bark: lit({ baseColorTexture: this.look.bark, vertexColors: true, roughness: 0.95 }),
+      bark: lit({ baseColorTexture: this.look.bark, vertexColors: true, roughness: 0.95 }, {}, [swayBit]),
     };
     const glow = [0xff1408, 0xff8a10, 0x18ff70].map((c) => new Material3D({ baseColor: 0x000000, emissive: { color: c, strength: 5 } }));
     const stock = new Model3D({ source: props }), part = (name: string): { g: Geometry3D; m: string }[] => {
@@ -284,8 +296,9 @@ export class PixiRenderer implements GameRenderer {
           const d = Math.hypot(x - e.x, z - e.z);
           if (d > t2) return;
           const l = d < t0 * this.quality.detail ? 0 : d < t1 * this.quality.detail ? 1 : 2, of = woodOf[kind];
-          forest.put(of[sunny][l], x, treeY[i], z, turn, k);
-          if (l < 2) forest.put(of[0][3 + l], x, treeY[i], z, turn, k);
+          const tall = 0.88 + 0.26 * ((i * 0.618) % 1);   // одні вищі й стрункіші, інші присадкуваті
+          forest.put(of[sunny][l], x, treeY[i], z, turn, k, tall);
+          if (l < 2) forest.put(of[0][3 + l], x, treeY[i], z, turn, k, tall);
         });
         forest.end();
       }
@@ -298,8 +311,10 @@ export class PixiRenderer implements GameRenderer {
       }
     };
 
+    if (level.lanes) this.marks = new RoadMarks(level.lanes, land, v.root);
+    this.lawn = new Lawn(v.root);
     this.car = new CarView(car, lit, v.root, REFLECT);
-    const paint = lit({ baseColor: 0xffffff, baseColorTexture: Texture.WHITE, metallic: 0, roughness: 0.5 }, {}, [trafficBit]);
+    const paint = lit({ baseColor: 0xffffff, baseColorTexture: Texture.WHITE, metallic: 0, roughness: 0.5, clearcoat: { factor: 1, roughness: 0.06, texture: lacquer() } }, {}, [trafficBit], { plates: trafficPlates() });
     this.parked = new ParkedView(traffic, paint, v.root, REFLECT);
     this.traffic = new TrafficView(traffic, paint, v.root, REFLECT, (x, z) => land.height(x, z));
     if (level.wires) createWires(level.wires, (x, z) => land.height(x, z), v.root);
@@ -330,6 +345,7 @@ export class PixiRenderer implements GameRenderer {
       tile.town.push({ mesh: m, geometry, full, cells });
     }
     tile.nodes = [new Model3D({ source: ground, materials, castShadow: false, parent: root }), town];
+    for (const m of meshes(tile.nodes[0])) if (m.material === materials.grass) this.lawn.add(key, m, materials.blade);
     this.far.hide(`g${key}`, true);
     for (const name of names) {
       const [i, j] = name.split('_').map(Number), s = this.level.cell, x0 = i * s, z0 = -(j + 1) * s, clampTo = (q: number, a: number) => Math.min(a + s, Math.max(a, q));
@@ -354,6 +370,7 @@ export class PixiRenderer implements GameRenderer {
     this.tiles.delete(key);
     if (!tile?.nodes.length) return;   // ще вантажиться: прибере loadTile
     this.far.hide(`g${key}`, false);
+    this.lawn.drop(key);
     for (const c of tile.cells) this.far.hide(c, false);
     void this.release(tile);
   }
@@ -369,16 +386,22 @@ export class PixiRenderer implements GameRenderer {
     const q = this.quality, v = this.view;
     v.passes = [
       ...(q.mirror ? [new SkyPass(this.mirror), new MeshPass({ name: REFLECT, camera: this.mirror, level: 'color' })] : []),
+      ...(q.occlusion ? [this.occlusion] : []),
+      ...(q.blur && this.blurOn ? [this.speedBlur] : []),
       ...(q.bloom ? [this.bloom] : []),
     ];
     this.sun.castShadow = q.shadows !== null;
     if (q.shadows) v.shadowQuality = q.shadows;
+    v.shadowFilter = q.softShadows ? 'pcf-high' : 'pcf';
+    this.sun.shadow.maxDistance = q.shadowReach;
+    this.sun.shadow.cascades = q.shadowReach > 45 ? 3 : 2;
     v.resolution = q.resolution === 1 ? 'inherit' : this.app.renderer.resolution * q.resolution;
     for (const m of this.wet) m.data.mirrorOn = q.mirror ? 1 : 0;
     this.scatterAt = null;   // межі деталізації дерев змінилися
     this.layout();
   }
 
+  setBlur(on: boolean): void { if (on !== this.blurOn) { this.blurOn = on; this.applyPasses(); } }
   setQuality(q: Partial<QualitySettings>): void { Object.assign(this.quality, q); this.applyPasses(); }
 
   render(s: FrameState): void {
@@ -390,6 +413,7 @@ export class PixiRenderer implements GameRenderer {
     cam.near = s.cabin ? 0.12 : 0.4;   // що далі ближня межа, то точніша глибина вдалині: менше мерехтіння
     cam.lookAt(target);
     this.poseMirror(eye, target);
+    this.speedBlur.update(eye, target, s.cabin, s.car, s.speedKmh, s.dt, this.app.renderer.resolution);
 
     const q = s.car.q, p = s.car.p, was = this.last ?? p, k = s.dt > 0 ? 1 / s.dt : 0;
     this.last = p;
@@ -409,6 +433,8 @@ export class PixiRenderer implements GameRenderer {
     for (const t of this.tiles.values()) { for (const l of t.lods) l.update(eye, this.quality.detail); if (t.dirty) this.refill(t); }
     this.far.update(eye.x, eye.z);
     this.scatter(eye, s.signals);
+    this.marks?.update(eye, this.quality.detail);
+    this.lawn.update(eye, this.quality.grass);
     this.hud.update(s);
     this.app.render();
   }

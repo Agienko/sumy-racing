@@ -18,6 +18,12 @@ export class Scars {
     this.ctx = canvas.getContext('2d')!;
     this.ctx.fillStyle = PAINT;
     this.ctx.fillRect(0, 0, W, H);
+    // дорожній бруд понизу бортів і бамперів, лючок бака на лівому крилі
+    for (const [x, y, w] of [RECT[0], RECT[1], RECT[3], RECT[4]]) {
+      const g = this.ctx.createLinearGradient(0, y + 0.24 * PX, 0, y + 0.74 * PX); g.addColorStop(0, 'rgba(48,38,30,0.8)'); g.addColorStop(0.5, 'rgba(58,46,36,0.3)'); g.addColorStop(1, 'rgba(58,46,36,0)');
+      this.ctx.fillStyle = g; this.ctx.fillRect(x, y, w, 0.74 * PX);
+    }
+    this.ctx.strokeStyle = '#4c0d0a'; this.ctx.lineWidth = 1.6; this.ctx.strokeRect(0.72 * PX, 0.74 * PX, 0.15 * PX, 0.15 * PX);
     this.ctx.lineCap = 'round';
     this.texture = new Texture({ source: new CanvasSource({ resource: canvas, autoGenerateMipmaps: true, maxAnisotropy: 4 }) });
   }

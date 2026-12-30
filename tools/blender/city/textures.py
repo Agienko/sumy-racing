@@ -70,6 +70,14 @@ def ground():
     sheet = rng.random((2, 4))[np.mgrid[0:n, 0:n][0] // (n // 2), np.mgrid[0:n, 0:n][1] // (n // 4)]
     T['roof'] = np.clip((.80 + .12 * sheet + noise(n, 1.4, 2) * .035) * (.55 + .45 * seam) * (.8 + .2 * smooth(0, 3, y)), 0, 1)
     b = noise(256, .9, 3); st = np.tile(noise(256, .8, 8)[:1], (256, 1)); T['bark'] = np.clip(.42 + st * .10 + b * .06, 0, 1)[..., None] * np.array([.78, .66, .54])
+    # знос асфальту, 24 м на текстуру: R тріщини й смоляні шви, G латки й плями (0.5 = без змін), B дрібне зерно
+    n = 1024; warp = noise(n, 1.7, 2) * 9; yy, xx = np.mgrid[0:n, 0:n]; tone = np.full((n, n), .5) + noise(n, 1.5, 3) * .045; line = np.zeros((n, n))
+    for lo, w, part in ((3, .010, .35), (7, .016, .8)): c = np.abs(noise(n, 1.45, lo)); line = np.maximum(line, (1 - smooth(w * .3, w, c)) * smooth(part, part + .5, noise(n, 1.8, 2)))
+    for _ in range(11):
+        cx, cy, a, b = rng.random() * n, rng.random() * n, rng.uniform(26, 90), rng.uniform(20, 60); dx, dy = (xx - cx + n / 2) % n - n / 2, (yy - cy + n / 2) % n - n / 2; d = np.maximum(np.abs(dx + warp * .25) - a, np.abs(dy - warp * .2) - b)
+        m = 1 - smooth(-1.5, 1.5, d); line = np.maximum(line * (1 - m), (1 - smooth(1.2, 3.2, np.abs(d))) * .8); tone = tone * (1 - m) + (.5 + rng.uniform(-.24, .10)) * m
+    T['wear'] = np.clip(np.stack([line, tone, noise(n, .5, 30) * .17 + .5], -1), 0, 1)
+    n = 512; lump = noise(n, 1.0, 14) * .55 + noise(n, .35, 60) * .45; T['plaster_n'] = normal(lump, .30)
     return T
 
 GLASS = np.array([.10, .125, .155])
@@ -130,13 +138,16 @@ def leaf(cv, cx, cy, L, W, ang, col):
 
 def foliage():
     """Атлас 2x2: гілка листяного дерева, лапа ялини, квіти, кущ"""
-    n = 512; out = np.zeros((2 * n, 2 * n, 4)); r = np.random.default_rng(3)
+    n = 768; out = np.zeros((2 * n, 2 * n, 4)); r = np.random.default_rng(3)
     def add(cv, col, row, mean): 
         a = np.clip(cv.a, 0, 1); rgb = np.where(a[..., None] > .02, cv.c, np.array(mean)); s = (slice(row * n, row * n + n), slice(col * n, col * n + n)); out[s][..., :3] = rgb; out[s][..., 3] = a
     cv = Canvas(n, (.15, .24, .07))
-    for i in range(230):
-        d = math.sqrt(r.random()) * .41; t = r.random() * 6.283; x, y = .5 + d * math.cos(t), .5 + d * math.sin(t) * .96; z = i / 230; v = r.random()
-        leaf(cv, x, y, r.uniform(.085, .125), r.uniform(.05, .075), t + r.normal(0, .7), np.array([.20 + .13 * v, .33 + .13 * v, .08 + .05 * v]) * (.48 + .60 * z))
+    K = 58   # короткі гілочки рівно по колу й кінчиками назовні: край рваний, але круглий, між ними просвіти
+    for i in sorted(range(K), key=lambda i: (i * .618) % 1):   # темні гілочки спершу, світлі зверху
+        d = math.sqrt((i + .5) / K) * .40; t = i * 2.39996; x, y = .5 + d * math.cos(t), .5 + d * math.sin(t); a = t + r.normal(0, .8); L = r.uniform(.10, .16); tone = r.random(); z = (i * 0.618) % 1
+        for k in range(7):
+            f = k / 6; px, py = x + math.cos(a) * L * (f - .4), y + math.sin(a) * L * (f - .4); side = 1 if k % 2 else -1; v = min(1, max(0, tone * .5 + r.random() * .5)); q = r.uniform(.040, .055) * (1.08 - .28 * f)
+            leaf(cv, px - math.sin(a) * side * q * .5, py + math.cos(a) * side * q * .5, q, q * r.uniform(.55, .70), a + side * r.uniform(.5, 1.0), np.array([.19 + .16 * v, .31 + .17 * v, .08 + .05 * v]) * (.34 + .78 * z))
     add(cv, 0, 0, (.17, .27, .08))
     cv = Canvas(n, (.07, .14, .08))
     def twig(x, y, t, L, dep):

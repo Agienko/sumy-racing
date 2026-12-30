@@ -1,7 +1,7 @@
 /**
  * Вимірює гру в окремому Chrome з чистим профілем (не чіпає твій профіль).
  * Вікна не видно; заміри плавності (TIMED) ідуть у видимому, бо без екрана FPS не справжній. --window показує вікно завжди.
- *   node tools/measure.mjs <url> <тека для скриншотів> drive|stream|smooth|tour|parts|draws|shots|crash|traffic|buses|wires|people|under|keys|menu|map|quality|weak|hitch|sound|band|band-sound|band-fps [--uncapped] [--burst: по три кадри на місце, щоб бачити рух] [--window]
+ *   node tools/measure.mjs <url> <тека для скриншотів> drive|stream|smooth|tour|eval=код|parts|draws|speed|shots|crash|traffic|buses|wires|people|under|keys|menu|map|quality|weak|hitch|sound|band|band-sound|band-fps [--uncapped] [--burst: по три кадри на місце, щоб бачити рух] [--window]
  */
 import { spawn } from 'node:child_process';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -87,10 +87,17 @@ try {
       if (c.length) await run(`const T=__game.physics.terrain;__game.camera.update=()=>({eye:{x:${c[0]},y:T.height(${c[0]},${c[2]})+${c[1]},z:${c[2]}},target:{x:${c[3]},y:T.height(${c[3]},${c[5]})+${c[4]},z:${c[5]}},fov:55})`); else if (!was) await run('delete __game.camera.update');
       await sleep(2200); await shot(n); if (flags.includes('--burst')) for (const i of [1, 2]) { await sleep(120); await shot(`${n}-${i}`); } console.log(n.padEnd(14), JSON.stringify(await run(`const s=__renderer.stats();return {draws:s.drawCalls,...s.byPass,tiles:__game.tiles.count,street:__game.street}`)));
     }
+  } else if (mode.startsWith('eval=')) {   // виконати код у грі та показати відповідь
+    console.log(JSON.stringify(await run(mode.slice(5)), null, 1)); await shot('eval');
   } else if (mode === 'parts') {
-    await place(...START); const all = { mirror: 0.5, bloom: true, shadows: 'high', detail: 1, resolution: 1 };
-    for (const [n, q] of [['усе', {}], ['без відбиттів', { mirror: 0 }], ['без bloom', { bloom: false }], ['без тіней', { shadows: null }], ['без LOD', { detail: 9 }], ['усе ще раз', {}]])
+    await place(...START); const all = { mirror: 0.5, bloom: true, shadows: 'high', shadowReach: 75, softShadows: true, occlusion: true, blur: true, detail: 1, resolution: 1, grass: 1 };
+    for (const [n, q] of [['усе', {}], ['без відбиттів', { mirror: 0 }], ['без bloom', { bloom: false }], ['без тіней', { shadows: null }], ['тіні як раніше', { shadowReach: 45, softShadows: false }], ['без затінення', { occlusion: false }], ['без розмиття', { blur: false }], ['без трави', { grass: 0 }], ['без LOD', { detail: 9 }], ['усе ще раз', {}]])
       console.log(n.padEnd(15), JSON.stringify(await run(`${FPS} __renderer.setQuality(${JSON.stringify({ ...all, ...q })}); await new Promise(r=>setTimeout(r,1200)); const a=await fps(3); const s=st(); return {fps:a.fps,cpuMs:a.cpuMs,draws:s.draws,canvas:s.canvas}`)));
+  } else if (mode === 'speed') {   // кадри на ходу: розмиття увімкнене й вимкнене, вид ззаду й із салону
+    for (const [n, blur, cabin] of [['speed', true, false], ['speed-sharp', false, false], ['speed-cabin', true, true]]) {
+      await place(150, 4, 'Math.atan2(0.95,0.3)'); await run(`${PILOT.replace('<14?', '<30?').replaceAll('*13', '*18')} g.traffic.cars.length=0; __renderer.setBlur(${blur}); g.camera.cabin=${cabin}; await new Promise(r=>setTimeout(r,6500))`);
+      await shot(n); console.log(n, await run('return Math.round(Math.abs(__game.vehicle.speed)*3.6)+" км/год"'));
+    }
   } else if (mode === 'draws') {   // з чого складаються виклики малювання
     await place(...START);
     console.log(await run(`const snap=__renderer.debugger.capture(),o={},by=new Map(),walk=(n,path)=>{by.set(n.uid,[n,path]);for(const c of n.children)walk(c,path+'/'+(c.label||''))};walk(__renderer.view.root,'');

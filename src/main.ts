@@ -31,7 +31,7 @@ async function start(): Promise<void> {
   const [level, traffic, parked, people, map, reach] = (await Promise.all([json('level'), json('traffic'), json('parked'), json('people'), json('minimap'), json('reach')])) as [Level, TrafficData, ParkedData, PeopleData, MiniMapData, ReachData];
   map.reach = reach;
   const tile = (key: string) => json(`t${key}`) as Promise<TileData>;
-  Object.assign(level, { signals: traffic.heads, signs: traffic.signs, barriers: traffic.barriers, wires: traffic.wires, poles: traffic.wires.poles, band: BAND.at });
+  Object.assign(level, { signals: traffic.heads, signs: traffic.signs, barriers: traffic.barriers, wires: traffic.wires, poles: traffic.wires.poles, band: BAND.at, lanes: traffic.paths });
   const [physics, renderer] = await Promise.all([PhysicsWorld.create(level), PixiRenderer.create(backend === 'webgl' || backend === 'webgpu' ? backend : null)]);
   const tiles = new Tiles(level, physics, renderer, tile);
   progress.expectTiles(tiles.first(START.x, START.z));

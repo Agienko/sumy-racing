@@ -58,14 +58,14 @@ def broad(seed, lod):
         for i in range(8 if lod == 0 else 4):
             a = i * 2.4 + seed; z = 2.7 + i * .5; s = (bend[2][0], bend[2][1], z); m = add(s, (math.cos(a) * 1.0, math.sin(a) * 1.0, 1.0)); e = add(s, (math.cos(a) * 2.3, math.sin(a) * 2.3, 2.5)); limb(bark, [s, m, e], [.085, .06, .02], 5, bc)
     q = random.Random(seed * 7); tufts = []   # крона = гілки-хмаринки різного розміру, однакові для всіх деталізацій
-    for i in range(13): a = i * 2.4 + seed; h = -.75 + 1.65 * (i + .5) / 13; k = math.sqrt(max(0, 1 - (h * .92) ** 2)) * q.uniform(.55, .80); tufts.append(((k * wide * math.cos(a), k * wide * math.sin(a), C[2] + h * hz * .82), q.uniform(1.15, 1.75)))
+    for i in range(19): a = i * 2.4 + seed; h = -.80 + 1.72 * (i + .5) / 19; k = math.sqrt(max(0, 1 - (h * .92) ** 2)) * q.uniform(.42, .92); tufts.append(((k * wide * math.cos(a), k * wide * math.sin(a), C[2] + h * hz * .84), q.uniform(.95, 1.55)))
     hold = []   # жмути листя, що вже тримаються купи
-    for i in range((260, 90, 26)[lod]):
-        o, R = tufts[i % 13]; e = unit((r.gauss(0, 1), r.gauss(0, 1), r.gauss(.15, 1))); m = r.uniform(.35, 1) ** .5 * (.6 if lod < 2 and i < 39 else 1); p = add(o, tuple(x * R * m for x in e))
+    for i in range((560, 170, 34)[lod]):
+        o, R = tufts[i % 19]; e = unit((r.gauss(0, 1), r.gauss(0, 1), r.gauss(.15, 1))); m = r.uniform(.35, 1) ** .5 * (.6 if lod < 2 and i < 57 else 1); p = add(o, tuple(x * R * m for x in e))
         if lod < 2:   # крайній жмут, біля якого немає сусідів, висів би в повітрі: підтягуємо до середини хмаринки
-            while m > .3 and i >= 39 and sum(math.dist(p, x) < (.75, 1.05)[lod] for x in hold) < 2: m *= .85; p = add(o, tuple(x * R * m for x in e))
+            while m > .3 and i >= 57 and sum(math.dist(p, x) < (.75, 1.05)[lod] for x in hold) < 2: m *= .85; p = add(o, tuple(x * R * m for x in e))
             hold.append(p)
-        s = (r.uniform(.55, .80), r.uniform(.95, 1.2), 1.8)[lod]
+        s = (r.uniform(.40, .62), r.uniform(.72, .96), 1.7)[lod]
         d = unit(add(unit(add(p, C, -1)), e, .9)); k = min(1, math.sqrt((p[0] / wide) ** 2 + (p[1] / wide) ** 2 + ((p[2] - C[2]) / hz) ** 2)) * .55 + .45 * m
         f = unit(add(d, (r.gauss(0, .55), r.gauss(0, .55), r.gauss(0, .55)))); u = unit(cross(f, (0, 0, 1) if abs(f[2]) < .95 else (1, 0, 0))); v = cross(f, u); t = r.random() * TAU; U = add(tuple(x * math.cos(t) for x in u), v, math.sin(t)); V = add(tuple(-x * math.sin(t) for x in u), v, math.cos(t))
         ao = (.40 + .60 * max(0, (k - .45) / .55)) * (.72 + .28 * (d[2] * .5 + .5)); tint = r.uniform(.85, 1.1); n = unit(add(d, (0, 0, .25))); card(leaf, p, tuple(x * s for x in U), tuple(x * s for x in V), (0, 0), n, (ao * tint, ao * r.uniform(.92, 1.02), ao * .9))

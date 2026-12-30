@@ -93,7 +93,9 @@ def build(name, C):
             o = bpy.data.objects.new('cut', m2); scene.collection.objects.link(o); cut.append(o); md = ob.modifiers.new('b', 'BOOLEAN'); md.operation = 'DIFFERENCE'; md.object = o; md.solver = 'EXACT'
     ev = ob.evaluated_get(bpy.context.evaluated_depsgraph_get()); bm = bmesh.new(); bm.from_mesh(ev.to_mesh()); bpy.data.objects.remove(ob)
     for o in cut: bpy.data.objects.remove(o)
-    bmesh.ops.triangulate(bm, faces=[f for f in bm.faces if len(f.verts) > 4]); bm.normal_update(); tree = BVHTree.FromBMesh(bm)
+    bmesh.ops.triangulate(bm, faces=[f for f in bm.faces if len(f.verts) > 4]); bm.normal_update(); tree = BVHTree.FromBMesh(bm); UV = bm.loops.layers.uv.new('q')   # місце на фарі, ліхтарі, номері: 0..1, v знизу вгору
+    for f in bm.faces:
+        for l in f.loops: l[UV].uv = (.5, .5)
     def patch(us, vs, mat, axis, off=.007, both=True, nu=3, nv=2, taper=0., right=None, sides=None):
         """Сітка, притиснута до кузова променями: front (ніс), back, side"""
         d = {'front': Vector((0, 1, 0)), 'back': Vector((0, -1, 0)), 'side': Vector((-1, 0, 0))}[axis]
@@ -109,7 +111,9 @@ def build(name, C):
                 for i in range(nu):
                     q = (g[j][i], g[j][i + 1], g[j + 1][i + 1], g[j + 1][i])
                     if None in q: continue
-                    f = bm.faces.new(q); f.normal_update(); f.material_index = ZI[mt]
+                    f = bm.faces.new(q); at = [((i + a) / nu, (j + b) / nv) for a, b in ((0, 0), (1, 0), (1, 1), (0, 1))]
+                    for l, (a, b) in zip(f.loops, at): l[UV].uv = (1 - a if axis == 'back' else a, b)
+                    f.normal_update(); f.material_index = ZI[mt]
                     if f.normal.dot(dd) > 0: f.normal_flip()
     x0, x1, z0, z1 = C['head']; patch((x0 - .02, x1 + .02), (z0 - .02, z1 + .02), 'black', 'front', .005, nu=4); patch((x0, x1 - .07), (z0, z1), 'head', 'front', .012, nu=4, taper=.25); patch((x1 - .065, x1), (z0, z1), 'amberL', 'front', .012, nu=1, right='amberR')
     x0, x1, z0, z1 = C['tail']; am = (z0 + (z1 - z0) * .68, z1) if z1 - z0 > .17 else None
@@ -174,11 +178,11 @@ def wheel():
     me.shade_smooth(); me.set_sharp_from_angle(angle=math.radians(35)); o = bpy.data.objects.new('wheel', me); scene.collection.objects.link(o); return o
 
 def geo(o):
-    me = o.data; me.calc_loop_triangles(); cn = me.corner_normals; g = Geo(); seen = {}
+    me = o.data; me.calc_loop_triangles(); cn = me.corner_normals; g = Geo(); seen = {}; Q = me.uv_layers.get('q'); detailed = {ZI[k] for k in ('head', 'tail', 'plate')}
     for t in me.loop_triangles:
         for i, l in zip(t.vertices, t.loops):
-            p, n = tuple(me.vertices[i].co), tuple(cn[l].vector); key = (t.material_index, *(round(v, 4) for v in p), *(round(v, 2) for v in n)); k = seen.get(key)
-            if k is None: k = seen[key] = g.k; g.p.append(p); g.n.append(n); g.uv.append(((t.material_index + .5) / 16, .5)); g.l.append((0, 0)); g.c.append((1, 1, 1)); g.k += 1
+            p, n = tuple(me.vertices[i].co), tuple(cn[l].vector); q = tuple(Q.data[l].uv) if Q and t.material_index in detailed else (.5, .5); key = (t.material_index, *(round(v, 3) for v in q), *(round(v, 4) for v in p), *(round(v, 2) for v in n)); k = seen.get(key)
+            if k is None: k = seen[key] = g.k; g.p.append(p); g.n.append(n); g.uv.append(((t.material_index + .05 + .9 * q[0]) / 16, q[1])); g.l.append((0, 0)); g.c.append((1, 1, 1)); g.k += 1
             g.i.append(k)
     return dict(traffic=g)
 obs = [build(n, c) for n, c in CARS.items()] + [wheel()]; nodes = {o.name: geo(o) for o in obs}

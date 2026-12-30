@@ -61,8 +61,18 @@ export interface QualitySettings {
   mirror: number;
   bloom: boolean;
   shadows: 'low' | 'medium' | 'high' | null;
+  /** Докуди видно рухомі тіні, м */
+  shadowReach: number;
+  /** Найм'якіший край тіней */
+  softShadows: boolean;
+  /** Затінення в кутах і під предметами */
+  occlusion: boolean;
+  /** Чи дозволене розмиття від руху; вмикає його гравець */
+  blur: boolean;
   /** Множник відстаней, на яких видно докладні моделі */
   detail: number;
+  /** Частка травинок довкола гравця; 0 = лише малюнок трави */
+  grass: number;
 }
 
 export interface GameRenderer {
@@ -73,6 +83,8 @@ export interface GameRenderer {
   loadTile(key: string): Promise<void>;
   dropTile(key: string): void;
   setQuality(q: Partial<QualitySettings>): void;
+  /** Розмиття на швидкості: вимикач гравця */
+  setBlur(on: boolean): void;
   render(state: FrameState): void;
   /** Дорого: викликати кілька разів на секунду, не щокадру */
   stats(): RenderStats;

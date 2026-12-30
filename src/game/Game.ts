@@ -95,6 +95,7 @@ export class Game {
   private apply(): void {
     const q = this.settings.quality;
     this.speaker.setVolume(this.settings.volume);
+    this.renderer.setBlur(this.settings.blur);
     if (q !== this.chosen) { this.chosen = q; if (q === 'auto') { this.auto = new AutoQuality(QUALITY.length); this.auto.level = this.quality; } }
     this.setLevel(q === 'auto' ? this.auto.level : q);
   }

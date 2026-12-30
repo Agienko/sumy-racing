@@ -52,6 +52,8 @@ export interface Level {
   wires?: WireData;
   /** Вуличні музиканти: середина гурту, куди дивляться */
   band?: { x: number; z: number; yaw: number };
+  /** Смуги руху: по них лежать сліди коліс, люки й решітки */
+  lanes?: { pts: [number, number][]; junction: boolean; next: number[]; right: number }[];
   altanka: [number, number, number, number];
   streets: Street[];
   lightScale: number;

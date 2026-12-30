@@ -1,19 +1,14 @@
 import { Container3D, Geometry3D, getAttributeData, Mesh3D, Model3D } from '@pixi/3d';
 import type { BaseMaterial3D, Material3D, Scene3DSource } from '@pixi/3d';
-import { BufferImageSource, Texture } from 'pixi.js';
 import { VEHICLE } from '../../config/vehicle.ts';
 import { PARTS } from '../../core/damage.ts';
 import type { DamageFrame, Dent, PartState } from '../../core/damage.ts';
 import type { FrameState } from '../api.ts';
+import { carSkin, tailTexture } from './carSkin.ts';
 import { crumple } from './crumple.ts';
 import { GLASS_TILES, glassTexture, Scars } from './scars.ts';
 
 type Mat = NonNullable<ConstructorParameters<typeof Material3D>[0]>;
-/** Палітра матеріалу trim: колір sRGB, металевість, шорсткість, світіння. Порядок як TRIM у tools/blender/car.py; остання клітинка = розбита фара. */
-const TRIM: [number, number, number, number][] = [
-  [0x121214, 0, 0.75, 0], [0xc9ccd2, 0.95, 0.18, 0], [0x84888e, 0.9, 0.32, 0], [0xffffff, 0, 0.1, 0xfff0d0], [0xd87412, 0, 0.2, 0], [0xe9e9e4, 0, 0.5, 0], [0x3d3833, 0, 0.85, 0], [0x6b4a34, 0, 0.7, 0], [0x0a0a0a, 0, 0.6, 0xffb870],
-];
-const HEAD = 3, BROKEN = 15;
 /** Як висить погнута деталь: точка кріплення та поворот навколо осей x, y, z */
 const LOOSE: { at: [number, number, number]; turn: [number, number, number] }[] = [
   { at: [0, 0.86, 1.02], turn: [-0.13, 0, 0.02] }, { at: [0, 0.95, -1.6], turn: [0.2, 0, -0.02] },
@@ -33,6 +28,8 @@ export class CarView {
   private readonly scars = new Scars();
   private readonly tail: Material3D;
   private steering: Container3D | null = null;
+  /** Стрілки спідометра й тахометра */
+  private readonly needles: Container3D[] = []; private revs = 0.12;
   private readonly shown: PartState[] = PARTS.map(() => 0);
   private readonly world: Container3D;
   private glass!: { geometry: Geometry3D; pane: Uint8Array; u: Float32Array; inner: number; state: Uint8Array };
@@ -40,16 +37,11 @@ export class CarView {
 
   constructor(source: Scene3DSource, lit: (o: Mat) => Material3D, world: Container3D, reflectPass: string) {
     this.world = world;
-    const pixels = (f: (t: [number, number, number, number]) => [number, number, number]) => {
-      const data = new Uint8Array(16 * 4);
-      for (let i = 0; i < 16; i++) data.set([...f(TRIM[i] ?? (i === BROKEN ? [0x1b1c1e, 0.3, 0.45, 0] : TRIM[0])), 255], i * 4);
-      return new Texture({ source: new BufferImageSource({ resource: data, width: 16, height: 1, format: 'rgba8unorm', scaleMode: 'nearest', alphaMode: 'no-premultiply-alpha' }) });
-    };
-    const rgb = (h: number): [number, number, number] => [h >> 16, (h >> 8) & 255, h & 255];
-    this.tail = lit({ baseColor: 0x7a0a06, roughness: 0.2, vertexColors: true, emissive: { color: 0xff0a04, strength: 1 } });
+    const skin = carSkin(), red = tailTexture();
+    this.tail = lit({ baseColorTexture: red, baseColor: 0xb0a8a4, roughness: 0.2, vertexColors: true, emissive: { texture: red, color: 0xff2a14, strength: 1 } });
     const materials: Record<string, BaseMaterial3D> = {
       paint: lit({ baseColorTexture: this.scars.texture, metallic: 0.25, roughness: 0.3, clearcoat: { factor: 1, roughness: 0.05 } }),
-      trim: lit({ baseColorTexture: pixels((t) => rgb(t[0])), metallicRoughnessTexture: pixels((t) => [0, Math.round(t[2] * 255), Math.round(t[1] * 255)]), metallic: 1, roughness: 1, emissive: { texture: pixels((t) => rgb(t[3])), color: 0xffffff, strength: 1.4 } }),
+      trim: lit({ baseColorTexture: skin.color, metallicRoughnessTexture: skin.metalRough, metallic: 1, roughness: 1, emissive: { texture: skin.glow, color: 0xffffff, strength: 1.4 } }),
       glass: lit({ baseColorTexture: glassTexture(), metallic: 0, roughness: 0.04, alphaMode: 'blend' }),
       tail: this.tail,
     };
@@ -72,6 +64,7 @@ export class CarView {
     const column = new Container3D({ parent: this.root }); this.steering = new Container3D({ parent: column });
     column.position.set(0.34, 0.82, 0.425); column.rotation.x = -0.384;
     add('steering_mesh', this.steering, null);
+    for (const x of [0.265, 0.415]) { const n = new Container3D({ parent: this.root }); n.position.set(x, 0.86, 0.5); add('needle_mesh', n, null); this.needles.push(n); }
     // передні й задні колеса однакові: спільна геометрія малюється одним викликом
     for (let i = 0; i < 4; i++) { const w = new Container3D({ parent: this.root }); add(`wheel_${i % 2}`, w, null); this.wheels.push(w); }
   }
@@ -108,7 +101,7 @@ export class CarView {
     uv.update();
   }
 
-  /** Фари міняють клітинку палітри, задні ліхтарі темніють через колір вершин */
+  /** Фари переходять на сусідню картинку, де лінзи розбиті, задні ліхтарі темніють через колір вершин */
   private setLamps(on: readonly boolean[]): void {
     on.forEach((lit, i) => {
       if (lit || !this.lamps[i]) return;
@@ -121,7 +114,7 @@ export class CarView {
         for (let v = 0; v < s.rest.length / 3; v++) {
           const x = s.rest[v * 3], z = s.rest[v * 3 + 2];
           if (x > 0 !== left) continue;
-          if (i < 2 && z > 1.7 && Math.floor(u[v * 2] * 16) === HEAD && Math.abs(u[v * 2 + 1] - 0.5) < 0.01) u[v * 2] = (BROKEN + 0.5) / 16;
+          if (i < 2 && z > 1.7 && u[v * 2] < 0.25 && u[v * 2 + 1] > 0.125 && u[v * 2 + 1] < 0.25) u[v * 2] += 0.25;
           if (i >= 2 && s.tail && Math.abs(x) > 0.42) c.fill(0.12, v * 4, v * 4 + 3);
         }
         uv.update(); color.update();
@@ -161,6 +154,10 @@ export class CarView {
     this.pose(this.root, s.car.p, s.car.q);
     s.wheels.forEach((w, i) => { const m = this.wheels[i]; m.position.set(w.p.x, w.p.y + VEHICLE.rideHeight, w.p.z); m.quaternion.set(w.q.x, w.q.y, w.q.z, w.q.w); });
     if (this.steering) this.steering.rotation.z = -s.steer * 4.5;
+    // тахометр вигаданий: оберти ростуть у межах передачі й падають при перемиканні
+    const v = Math.abs(s.speedKmh), gear = [0, 28, 52, 82, 118, 400].findIndex((_, i, a) => v < a[i + 1]), from = [0, 28, 52, 82, 118][gear], to = [28, 52, 82, 118, 175][gear], want = v < 2 ? 0.12 : 0.28 + 0.5 * Math.min(1, (v - from) / (to - from));
+    this.revs += (want - this.revs) * (1 - Math.exp(-s.dt * 7));
+    [Math.min(1, v / 160), this.revs].forEach((share, i) => { this.needles[i].rotation.z = -2.1 + 4.2 * share; });
     if (this.tail.emissive) this.tail.emissive.strength = s.braking ? 5 : 0.45;
     const d = s.damage;
     for (const x of d.dents) this.dent(x);

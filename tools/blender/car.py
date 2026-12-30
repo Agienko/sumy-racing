@@ -10,8 +10,8 @@ from geo import Geo, write_glb
 argv = sys.argv[sys.argv.index('--') + 1:]; OUT = argv[0]; TAU = 2 * math.pi
 for o in list(bpy.data.objects): bpy.data.objects.remove(o)
 scene = bpy.context.scene
-NAMES = ['paint', 'glass', 'black', 'chrome', 'rim', 'head', 'amber', 'plate', 'interior', 'seat', 'gauge', 'tail']; MI = {n: i for i, n in enumerate(NAMES)}
-SHOW = dict(paint=(.42, .02, .015), glass=(.02, .03, .035), black=(.012, .012, .013), chrome=(.6, .6, .62), rim=(.45, .45, .47), head=(.9, .88, .8), amber=(.7, .2, .01), plate=(.8, .8, .78), interior=(.03, .026, .022), seat=(.16, .08, .045), gauge=(.8, .5, .25), tail=(.45, .01, .008))
+NAMES = ['paint', 'glass', 'black', 'chrome', 'rim', 'head', 'amber', 'plate', 'interior', 'seat', 'gauge', 'tail', 'mirror', 'dial', 'radio', 'emblem']; MI = {n: i for i, n in enumerate(NAMES)}
+SHOW = dict(paint=(.42, .02, .015), glass=(.02, .03, .035), black=(.012, .012, .013), chrome=(.6, .6, .62), rim=(.45, .45, .47), head=(.9, .88, .8), amber=(.7, .2, .01), plate=(.8, .8, .78), interior=(.03, .026, .022), seat=(.16, .08, .045), gauge=(.8, .5, .25), tail=(.45, .01, .008), mirror=(.6, .6, .62), dial=(.05, .05, .05), radio=(.05, .05, .05), emblem=(.6, .6, .62))
 for n in NAMES:
     m = bpy.data.materials.new(n); m.use_nodes = True; b = m.node_tree.nodes['Principled BSDF']; b.inputs['Base Color'].default_value = (*SHOW[n], 1); b.inputs['Roughness'].default_value = {'paint': .25, 'glass': .05, 'chrome': .15}.get(n, .6); b.inputs['Metallic'].default_value = 1 if n in ('chrome', 'rim') else 0
     if n == 'glass': b.inputs['Alpha'].default_value = .45
@@ -147,6 +147,7 @@ for z in (.522, .545, .568): patch((-.34, .34), (z - .004, z + .004), 'chrome', 
 patch((-.50, .50), (.30, .405), 'black', mirror=False, round_=.15); patch((-.255, .255), (.415, .492), 'plate', mirror=False, off=.012, rim=.008)
 patch((.60, .74), (.325, .385), 'head', round_=.5, rim=.01)
 patch((.43, .755), (.68, .80), 'tail', 'back', round_=.2, rim=.01); patch((-.40, .40), (.735, .755), 'tail', 'back', mirror=False); patch((-.26, .26), (.60, .69), 'plate', 'back', mirror=False, off=.012, rim=.008); patch((-.40, .40), (.345, .395), 'black', 'back', mirror=False, round_=.12); patch((.50, .64), (.36, .385), 'amber', 'back', round_=.3)
+patch((-.055, .055), (.590, .650), 'emblem', mirror=False, off=.012, round_=.3); patch((-.055, .055), (.765, .825), 'emblem', 'back', mirror=False, off=.010, round_=.3)
 for y0, y1 in ((.02, .15), (.70, .82)): patch((y0, y1), (.715, .738), 'chrome', 'side', off=.016, round_=.3, rim=.006)
 patch((-1.72, -1.66), (.60, .625), 'amber', 'side', round_=.4); patch((-.86, .86), (.335, .375), 'black', 'side', off=.008)
 for f in bm.faces:   # бампери разом із номерами, протитуманками й решітками на них
@@ -172,7 +173,7 @@ def ring(b, c, R, r, mat, n=28, m=8, axis='x', a0=0, a1=TAU):
     bmesh.ops.recalc_face_normals(b, faces=new)
 for x, y in WH: sx = math.copysign(interp(KEYS, y)[0] - .006, x); ring(bm, (sx, y, .325), .398, .014, 'paint', 30, 6, 'x', math.radians(-14), math.radians(194))
 for sg in (1, -1):   # дзеркала
-    m = 5 if sg > 0 else 6; blob((sg * .955, -.66, .985), (.105, .055, .07), 'paint', (0, 0, sg * .12), part=m); blob((sg * .86, -.655, .945), (.05, .03, .018), 'black', part=m); blob((sg * .955, -.603, .985), (.085, .006, .053), 'chrome', (0, 0, sg * .12), part=m)
+    m = 5 if sg > 0 else 6; blob((sg * .955, -.66, .985), (.105, .055, .07), 'paint', (0, 0, sg * .12), part=m); blob((sg * .86, -.655, .945), (.05, .03, .018), 'black', part=m); blob((sg * .955, -.603, .985), (.085, .006, .053), 'mirror', (0, 0, sg * .12), part=m)
 blob((-.50, 2.03, .275), (.035, .05, .018), 'chrome')
 # двірники
 for x0 in (.34, -.20): blob((x0, -1.045, .905), (.25, .009, .006), 'black', (.55, 0, .05))
@@ -199,19 +200,20 @@ for sg in (1, -1):
     blob((sg * .70, -.25, .66), (.045, .30, .028), 'seat'); blob((sg * .70, .56, .67), (.045, .22, .028), 'seat'); blob((sg * .728, -.3, .50), (.02, .34, .07), 'interior')
 quadf([(-.74, -1.0, .27), (.74, -1.0, .27), (.74, 1.5, .27), (-.74, 1.5, .27)], 'interior'); quadf([(-.75, 1.1, .93), (.75, 1.1, .93), (.75, 1.56, .965), (-.75, 1.56, .965)], 'interior'); quadf([(.74, -.98, .27), (-.74, -.98, .27), (-.74, -.98, .95), (.74, -.98, .95)][::-1], 'interior')
 blob((0, -.80, .765), (.74, .26, .125), 'interior', (.05, 0, 0), .5); blob((.34, -.62, .885), (.21, .13, .045), 'interior', (.12, 0, 0), .6); blob((0, -.60, .60), (.13, .10, .24), 'interior', (-.2, 0, 0)); blob((0, -.15, .40), (.10, .42, .10), 'interior'); blob((0, -.36, .55), (.022, .022, .07), 'black'); blob((0, -.36, .63), (.03, .03, .03), 'black', bev=.7)
-for x in (.265, .415): ring(bm, (x, -.505, .86), .052, .004, 'gauge', 24, 5, 'y'); blob((x, -.507, .86), (.047, .002, .047), 'black', bev=.6); blob((x + .015, -.503, .865), (.003, .002, .032), 'gauge', (0, .6, 0))
-blob((0, -.512, .74), (.085, .012, .05), 'black', (-.2, 0, 0)); blob((0, -.505, .755), (.07, .004, .018), 'gauge', (-.2, 0, 0))
+for x in (.265, .415): ring(bm, (x, -.505, .86), .052, .004, 'rim', 24, 5, 'y'); blob((x, -.507, .86), (.047, .002, .047), 'black', bev=.6); quadf([(x + .046, -.5035, .814), (x - .046, -.5035, .814), (x - .046, -.5035, .906), (x + .046, -.5035, .906)], 'dial')
+blob((0, -.512, .74), (.085, .012, .05), 'black', (-.2, 0, 0)); quadf([(.115, -.482, .665), (-.115, -.482, .665), (-.115, -.505, .81), (.115, -.505, .81)], 'radio')
 for x in (-.5, .56): blob((x, -.545, .80), (.05, .012, .025), 'black')
 for x in (.36, -.36):
     blob((x, .02, .47), (.235, .25, .085), 'seat', (-.10, 0, 0)); blob((x, .33, .78), (.225, .075, .33), 'seat', (-.22, 0, 0)); blob((x, .425, 1.13), (.115, .042, .075), 'seat', (-.15, 0, 0)); blob((x, .06, .34), (.2, .2, .07), 'black')
 blob((0, .92, .47), (.68, .25, .09), 'seat', (-.08, 0, 0)); blob((0, 1.20, .74), (.68, .075, .27), 'seat', (-.32, 0, 0))
-blob((0, -.12, 1.275), (.115, .018, .032), 'black'); blob((0, -.098, 1.275), (.105, .004, .026), 'chrome')
+blob((0, -.12, 1.275), (.115, .018, .032), 'black'); blob((0, -.098, 1.275), (.105, .004, .026), 'mirror')
 bmesh.ops.delete(bm, geom=[f for f in bm.faces if f.calc_area() < 1e-9], context='FACES'); body = make('body', bm)
 
 # ---------- кермо й колеса ----------
 bm = bmesh.new(); ring(bm, (0, 0, 0), .178, .0145, 'black', 36, 8, 'y'); blob((0, .0, -.005), (.055, .022, .045), 'interior', bev=.5)
 for a in (0, math.pi, -math.pi / 2): blob((.105 * math.cos(a), 0, .105 * math.sin(a)), (.065, .008, .017), 'interior', (0, -a, 0))
-steer = make('steering', bm); SP, ST = Vector((.34, -.425, .82)), math.radians(-22)
+steer = make('steering', bm); bm = bmesh.new(); quadf([(.0022, 0, -.008), (-.0022, 0, -.008), (-.0010, 0, .036), (.0010, 0, .036)], 'gauge'); needle = make('needle', bm)   # стрілку крутить гра
+SP, ST = Vector((.34, -.425, .82)), math.radians(-22)
 def wheel(sg):
     b = bmesh.new(); prof = [(.205, -.092), (.292, -.098), (.312, -.086), (.32, -.055), (.32, .055), (.312, .086), (.292, .098), (.222, .096), (.214, .086)]; n = 44; R = []
     for r, x in prof: R.append([b.verts.new((sg * x, r * math.cos(TAU * k / n), r * math.sin(TAU * k / n))) for k in range(n)])
@@ -234,7 +236,18 @@ wheels = [make('wheel_%d' % i, wheel(1 if x > 0 else -1), 30) for i, (x, y) in e
 
 # ---------- запис ----------
 # Дрібні матеріали злито в один 'trim': uv вказує на колір у палітрі (порядок TRIM як у CarView.ts).
-TRIM = ['black', 'chrome', 'rim', 'head', 'amber', 'plate', 'interior', 'seat', 'gauge']
+TRIM = ['black', 'chrome', 'rim', 'head', 'amber', 'plate', 'interior', 'seat', 'gauge', 'mirror']; SKIN = {'dial', 'radio', 'emblem'}
+def skin_uv(nm, p, n):
+    """Місце на картинці деталей (src/render/pixi/carSkin.ts), 0..1, v згори вниз; None = суцільний колір палітри. p у Blender"""
+    x, y, z = p; s = 1 if y < 0 else -1
+    def cell(u, v, box): return tuple(a + (b - a) * min(.985, max(.015, t)) for t, a, b in ((u, box[0], box[1]), (v, box[2], box[3])))
+    if nm == 'plate' and abs(n[1]) > .6 and abs(x) < .262 and abs(y) > 1.9: z1, h = (.492, .077) if y < 0 else (.69, .09); return cell((x * s + .255) / .51, (z1 - z) / h, (0, .5, .25, .375))
+    if nm == 'head' and z > .5: return cell((abs(x) - .39) / .375, (.65 - z) / .115, (0, .25, .125, .25))
+    if nm == 'head': return cell((abs(x) - .60) / .14, (.385 - z) / .06, (0, .125, .125, .25))
+    if nm == 'dial': k = x > .34; c = .415 if k else .265; return cell((c + .046 - x) / .092, (.906 - z) / .092, (.25 if k else 0, .5 if k else .25, .5, .75))
+    if nm == 'radio': return cell((.115 - x) / .23, (.81 - z) / .145, (.5, 1, .5, .75))
+    if nm == 'emblem': c = .62 if y < 0 else .795; return cell((x * s + .055) / .11, (c + .03 - z) / .06, (.5, .625, .125, .25))
+    return None
 def scar_uv(p, n):
     """Розгортка фарби для подряпин, пікселі / розмір. Та сама формула в src/render/pixi/scars.ts. p у координатах гри."""
     x, y, z = p; ax, ay, az = abs(n[0]), abs(n[1]), abs(n[2])
@@ -268,20 +281,22 @@ def geos(o, part=None, cell=None):
         if part is not None and lp[t.polygon_index].value != part: continue
         name = NAMES[t.material_index]; tri = tuple((me.vertices[i].co.copy(), cn[l].vector.copy()) for i, l in zip(t.vertices, t.loops)); w = lw[t.polygon_index].value - 1 if lw else -1
         for back in ((False, True) if part in (1, 2, 3, 4) and name == 'paint' else (False,)):   # знята панель має виворіт
-            nm = 'black' if back else name; mat = 'trim' if nm in TRIM else nm; g = out.setdefault(mat, Geo()); fn = t.normal; fg = (fn.x, fn.z, -fn.y); T = [(p - n * .012, -n) for p, n in tri][::-1] if back else tri
+            nm = 'black' if back else name; mat = 'trim' if nm in TRIM or nm in SKIN else nm; g = out.setdefault(mat, Geo()); fn = t.normal; fg = (fn.x, fn.z, -fn.y); T = [(p - n * .012, -n) for p, n in tri][::-1] if back else tri
             for q in split([tuple(T)], cell * (2.2 if mat == 'trim' else 1)) if cell and nm not in ('interior', 'seat', 'gauge') else [T]:
                 for p, n in q:
                     x, y, z = p.x, p.z, -p.y
                     if mat == 'paint': uv = scar_uv((x, y, z), fg)
                     elif mat == 'glass': uv = (w + min(.98, max(.02, x / 1.5 + .5 if w in (0, 5) else (.98 - (z + .2) / 1.25 if w in (1, 2) else .98 - (z + 1.45) / 1.3))), min(.98, max(.02, 1 - (y - .86) / .5)))
-                    elif mat == 'trim': uv = ((TRIM.index(nm) + .5) / 16, .5)
+                    elif mat == 'trim': uv = skin_uv(nm, p, t.normal) or ((TRIM.index(nm) + .5) / 16, 1 / 32)
+                    elif mat == 'tail': uv = (min(.74, max(.01, (abs(p.x) - .43) / .325 * .75)), min(.98, max(.02, (.80 - p.z) / .12))) if abs(p.x) > .42 else (.9, .5)
                     else: uv = (0, 0)
+                    if nm == 'mirror': q0 = (math.copysign(.955, p.x) if abs(p.x) > .5 else 0, .985 if abs(p.x) > .5 else 1.275); n = (n + Vector(((p.x - q0[0]) * 1.6, 0, (p.z - q0[1]) * 2.2))).normalized()   # опукле дзеркало збирає небо й дорогу
                     key = (mat, *(round(v, 4) for v in p), *(round(v, 2) for v in n), round(uv[0], 4), round(uv[1], 4)); i = seen.get(key)
                     if i is None: i = seen[key] = g.k; g.p.append(tuple(p)); g.n.append(tuple(n)); g.uv.append((uv[0], 1 - uv[1])); g.l.append((0, 0)); g.c.append((1, 1, 1)); g.k += 1
                     g.i.append(i)
     return out
 nodes = {name: geos(body, i, .11) for i, name in enumerate(PARTS)}
-write_glb(os.path.join(OUT, 'car.glb'), {**nodes, 'steering_mesh': geos(steer), **{w.name: geos(w) for w in wheels}}, light=False, color=False)
+write_glb(os.path.join(OUT, 'car.glb'), {**nodes, 'steering_mesh': geos(steer), 'needle_mesh': geos(needle), **{w.name: geos(w) for w in wheels}}, light=False, color=False)
 print('[car]', {k: {m: (g.k, g.tris) for m, g in v.items()} for k, v in nodes.items()})
 print('[car] tris', {o.name: len(o.data.loop_triangles) for o in (body, steer, wheels[0])})
 
